@@ -1,0 +1,11 @@
+{
+  "settings": [
+    {"type": "section", "id": "view", "label": "Bild", "help": "Aenderungen gelten ab dem naechsten Spielstart."},
+    {"type": "choice", "key": "mode", "label": "Modus", "help": "View-Crop: Der Ausschnitt aus der Seite View crop, in voller Schaerfe. Nur Randbild: Test in der Randaufloesung, noch ohne scharfen Fokusbereich, also ueberall unscharf. Original: wie ohne Mod, zum Vergleich.", "default": "crop", "options": [{"value": "crop", "label": "View-Crop"}, {"value": "periphery", "label": "Nur Randbild"}, {"value": "analysis", "label": "Original"}]},
+    {"type": "section", "id": "analysis", "label": "Analyse", "help": "Protokolliert, wie das Spiel ein Bild aufbaut. Aendert nichts am Bild."},
+    {"type": "toggle", "key": "census", "label": "Analyse aufzeichnen", "help": "Gilt ab dem naechsten Start.", "default": true},
+    {"type": "slider", "key": "census_every", "label": "Abstand der Aufnahmen", "help": "Sekunden zwischen zwei aufgezeichneten Bildern.", "min": 5, "max": 60, "step": 5, "default": 15, "unit": "s", "enable_if": {"key": "census", "equals": true}},
+    {"type": "toggle", "key": "dump_shaders", "label": "Shader speichern", "help": "Legt die Shader des Spiels lokal im Captures-Ordner ab.", "default": false, "enable_if": {"key": "census", "equals": true}},
+    {"type": "text", "key": "state", "status": true, "text": "Noch nicht gestartet"}
+  ]
+}

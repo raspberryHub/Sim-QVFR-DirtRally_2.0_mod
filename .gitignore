@@ -1,0 +1,14 @@
+# Build-Ergebnisse
+/build/
+# Sicherung persönlicher Sim-QVFR-Einstellungen
+/backup/
+# Debug-Symbole des SDK (gross, zum Bauen nicht noetig)
+/sdk/*/symbols/
+# Aufzeichnungen aus dem Spiel, gehoeren nicht in ein Repository
+*.dxbc
+dr2-census-*.txt
+session-*.log
+status.json
+.vs/
+.env
+.env.*

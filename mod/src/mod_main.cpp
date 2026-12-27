@@ -1,0 +1,358 @@
+// DiRT Rally 2.0 for Sim-QVFR (SPDX-License-Identifier: MIT). Built on the Sim-QVFR mod SDK.
+//
+// Version 0.3: the view crop. The core narrows the view and offers the game a smaller image for each eye; the game
+// draws both eyes as it always does and no focus view is made yet (no atlas: the headset shows the eyes as drawn).
+// Beside it the analysis: the mod watches the game's D3D11 calls through the core's hooks and writes single frames to
+// dr2-census-<start>.txt beside the session log.
+// It works at the D3D11 level only: no code or memory of the game is read or changed.
+#include <windows.h>
+#include <bcrypt.h>
+#include <d3d11.h>
+#include <wrl/client.h>
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <string>
+
+#include "capture_schedule.h"
+#include "census.h"
+#include "eye_size.h"
+#include "gpu_clock.h"
+#include "mod.hpp"
+#include "mod_multi_view.hpp"
+#include "mod_status.hpp"
+
+namespace {
+
+constexpr const char* kGameId = "dr2";
+constexpr const char* kKnownExe = "c119f509fc315d8168aa7aaa5d0a1ee8e3570c7220bd6cbb2d337d6725d73442";
+
+sqvfr::Status status;
+
+std::string exe_sha256() {
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return "?";
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    unsigned char digest[32] = {};
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0 &&
+        BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0) == 0) {
+        static unsigned char buffer[1 << 16];
+        DWORD read = 0;
+        while (ReadFile(file, buffer, sizeof buffer, &read, nullptr) && read)
+            BCryptHashData(hash, buffer, read, 0);
+        BCryptFinishHash(hash, digest, sizeof digest, 0);
+    }
+    if (hash)
+        BCryptDestroyHash(hash);
+    if (alg)
+        BCryptCloseAlgorithmProvider(alg, 0);
+    CloseHandle(file);
+    char hex[65] = {};
+    for (int i = 0; i < 32; ++i)
+        std::snprintf(hex + 2 * i, 3, "%02x", digest[i]);
+    return hex;
+}
+
+class Dr2Mod final : public sqvfr::Mod {
+public:
+    static Dr2Mod* self;  // the observers are plain functions
+
+    explicit Dr2Mod(const SqvfrHost* host) : host_(host) {
+        on_ = sqvfr::setting_on(host, "census", true);
+        dump_ = sqvfr::setting_on(host, "dump_shaders", false);
+        mode_ = dr2::parse_mode(sqvfr::setting_choice(host, "mode", "crop"));
+        schedule_.everyMs = static_cast<std::uint64_t>(sqvfr::setting_int(host, "census_every", 15)) * 1000;
+    }
+
+    // One image per eye, the focus views to be the mod's own: the core offers the game the outer view alone.
+    int32_t has_qvfr() override { return qvfr() ? 1 : 0; }
+    int32_t qvfr_composable() override { return 0; }
+    int32_t qvfr_compose_d3d11() override { return qvfr() ? 1 : 0; }
+    int32_t qvfr_separate_views() override { return 1; }
+    int32_t qvfr_focus_own_targets() override { return 1; }
+    int32_t qvfr_live_resolution() override { return 0; }  // the game makes its targets once
+    double qvfr_offer_scale(const SqvfrLayout& l) override { return dr2::offer_scale(mode_, l.outer); }
+    // OpenComposite may destroy a swapchain on another thread than the one that ends the frames.
+    int32_t defer_swapchain_destroy() override { return 1; }
+    int32_t wants_gaze() override { return 0; }
+    // The overlay without QVFR too, so the two can be compared.
+    int32_t shows_overlay() override { return qvfr() ? 0 : 1; }
+    int32_t observes_d3d11() override { return on_ ? 1 : 0; }
+
+    void instance_created(const wchar_t* ini, const wchar_t*) override {
+        const std::string sha = exe_sha256();
+        log("dr2: 0.3.0, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
+            sha == kKnownExe ? "known build" : "unknown build");
+        status.set("state", "Gestartet, wartet auf das Spielbild");
+        if (!on_)
+            return;
+        host_->multi_view_shaders_option(SQVFR_MVS_KEEP_DEVICE_HOOKS, 1);
+        host_->multi_view_shaders_option(SQVFR_MVS_ADOPT_EXISTING_DEVICE, 1);
+        host_->multi_view_shaders_option(SQVFR_MVS_PIXEL_POSITION_TWINS, 1);
+        host_->multi_view_shaders_option(SQVFR_MVS_MARK_SEEN, 1);
+        if (dump_)
+            host_->multi_view_shaders_option(SQVFR_MVS_DUMP_SHADERS, 1);
+        shaders_ = host_->multi_view_shaders_install(ini, 1, 0) != 0;
+        log("dr2: shader service %s", shaders_ ? "on" : "unavailable (shaders stay unnamed)");
+    }
+
+    // Nothing here depends on the game's build: the crop works through the size and the view the game is given.
+    bool qvfr_start(const SqvfrQvfrStart& start) override {
+        const SqvfrLayout& l = *start.layout;
+        log("dr2: QVFR start: outer %.3f, crop keeps %.3f x %.3f of the eye, offered at %.3f of the outer size", l.outer,
+            l.cropWidth, l.cropHeight, dr2::offer_scale(mode_, l.outer));
+        return true;
+    }
+    void qvfr_note_views(const SqvfrView* v, uint32_t n) override {
+        if (n < 2)
+            return;
+        float now[8];
+        std::memcpy(now, v[0].fov, sizeof v[0].fov);
+        std::memcpy(now + 4, v[1].fov, sizeof v[1].fov);
+        bool same = true;
+        for (int i = 0; i < 8; ++i)
+            same = same && now[i] - fov_[i] < 1e-3f && fov_[i] - now[i] < 1e-3f;
+        if (same || fovLogs_ >= 20)
+            return;
+        ++fovLogs_;
+        std::memcpy(fov_, now, sizeof fov_);
+        log("dr2: view given to the game (left/right/up/down, rad): %.4f %.4f %.4f %.4f | %.4f %.4f %.4f %.4f", now[0], now[1],
+            now[2], now[3], now[4], now[5], now[6], now[7]);
+    }
+    // No focus views yet: null, and the core submits the game's eyes as they are. The sizes go into the log.
+    void* qvfr_views_atlas_rects(void* const (&eyes)[2], const int32_t (&rects)[2][4], float (&)[4][4]) override {
+        std::int32_t now[8] = {};
+        for (int e = 0; e < 2; ++e) {
+            if (!eyes[e])
+                return nullptr;
+            D3D11_TEXTURE2D_DESC d;
+            static_cast<ID3D11Texture2D*>(eyes[e])->GetDesc(&d);
+            now[4 * e] = static_cast<std::int32_t>(d.Width);
+            now[4 * e + 1] = static_cast<std::int32_t>(d.Height);
+            now[4 * e + 2] = rects[e][2];
+            now[4 * e + 3] = rects[e][3];
+        }
+        if (std::memcmp(now, eye_, sizeof eye_) != 0 && eyeLogs_ < 20) {
+            ++eyeLogs_;
+            std::memcpy(eye_, now, sizeof eye_);
+            log("dr2: eyes submitted: %d x %d (shown %d x %d) | %d x %d (shown %d x %d)", now[0], now[1], now[2], now[3], now[4],
+                now[5], now[6], now[7]);
+        }
+        return nullptr;
+    }
+
+    void views_offered(uint32_t w, uint32_t h) override { log("dr2: each eye offered %u x %u", w, h); }
+
+    // OpenComposite makes a first session on a device of its own, then one on the game's.
+    void d3d11_session(void* device) override {
+        if (!on_ || hooked_ || !device)
+            return;
+        auto* d = static_cast<ID3D11Device*>(device);
+        if (shaders_)
+            host_->multi_view_shaders_device(device);
+        SqvfrNvapiSupport nv = sqvfr::sized<SqvfrNvapiSupport>();
+        host_->nvapi_query(device, &nv);
+        log("dr2: session on device %p, feature level %x, multi-view backend %d, session device seen as %llu", device,
+            static_cast<unsigned>(d->GetFeatureLevel()), shaders_ ? host_->multi_view_shaders_backend() : -1,
+            count(SQVFR_MVS_COUNT_SESSION_DEVICE));
+
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext> c;
+        d->GetImmediateContext(&c);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            gpu_.reset();
+            census_ = dr2::Census();
+            draws_ = 0;
+            context_ = c;
+        }
+        SqvfrD3D11Observers o = sqvfr::sized<SqvfrD3D11Observers>();
+        o.targets = [](void* ctx, uint32_t n, void* const* rtvs, void* dsv) {
+            self->observe(ctx, [&](auto* x) { self->census_.targets(x, n, rtvs, dsv, false); });
+        };
+        o.other_targets = [](void* ctx, uint32_t, void* const*, void*) { self->note_other_context(ctx); };
+        o.draw_call_after = [](void* ctx, const SqvfrDrawCall* k) {
+            self->observe(ctx, [&](auto* x) {
+                ++self->draws_;
+                self->census_.draw(x, *k);
+            });
+        };
+        o.execute = [](void* ctx, void*) {
+            self->observe(ctx, [&](auto*) {
+                ++self->executes_;
+                self->census_.execute();
+            });
+        };
+        o.resolve = [](void* ctx, void* dst, uint32_t ds, void* src, uint32_t, uint32_t f) {
+            self->observe(ctx, [&](auto*) { self->census_.resolve(dst, ds, src, f); });
+        };
+        o.dispatch = [](void* ctx, uint32_t x, uint32_t y, uint32_t z) {
+            self->observe(ctx, [&](auto* k) { self->census_.dispatch(k, x, y, z); });
+        };
+        o.clear_target = [](void* ctx, void* v, const float color[4]) {
+            self->observe(ctx, [&](auto*) { self->census_.clear(v, false, color[0]); });
+        };
+        o.clear_depth = [](void* ctx, void* v, uint32_t, float z, uint32_t) {
+            self->observe(ctx, [&](auto*) { self->census_.clear(v, true, z); });
+        };
+        o.copy_after = [](void* ctx, const SqvfrCopyCall* k, int32_t) {
+            self->observe(ctx, [&](auto*) { self->census_.copy(*k); });
+        };
+        uint32_t wanted = 0;
+        for (int e : {SQVFR_D3D11_OM_SET_RENDER_TARGETS, SQVFR_D3D11_OM_SET_RENDER_TARGETS_AND_UAVS, SQVFR_D3D11_DRAW_INDEXED,
+                      SQVFR_D3D11_DRAW, SQVFR_D3D11_DRAW_INDEXED_INSTANCED, SQVFR_D3D11_DRAW_INSTANCED,
+                      SQVFR_D3D11_DRAW_INDEXED_INSTANCED_INDIRECT, SQVFR_D3D11_DRAW_INSTANCED_INDIRECT, SQVFR_D3D11_DRAW_AUTO,
+                      SQVFR_D3D11_EXECUTE_COMMAND_LIST, SQVFR_D3D11_RESOLVE_SUBRESOURCE, SQVFR_D3D11_DISPATCH,
+                      SQVFR_D3D11_DISPATCH_INDIRECT, SQVFR_D3D11_CLEAR_RENDER_TARGET_VIEW,
+                      SQVFR_D3D11_CLEAR_DEPTH_STENCIL_VIEW, SQVFR_D3D11_COPY_RESOURCE, SQVFR_D3D11_COPY_SUBRESOURCE_REGION})
+            wanted |= 1u << e;
+        hooked_ = host_->d3d11_hooks_install(c.Get(), wanted, &o) != 0;
+        log("dr2: D3D11 hooks %s", hooked_ ? "on" : "unavailable: no analysis and no timings");
+        if (!hooked_)
+            status.set("state", "Analyse nicht moeglich: D3D11-Hooks fehlen (siehe Log)");
+    }
+
+    void frame_end() override {
+        if (shaders_)
+            host_->multi_view_shaders_frame_end();
+        if (!hooked_)
+            return;
+        std::string text;
+        bool logNow = false;
+        double mean = 0, worst = 0, fps = 0;
+        int timed = 0, captures = 0;
+        std::uint64_t frame = 0;
+        std::uint32_t draws = 0, executes = 0;
+        const ULONGLONG now = GetTickCount64();
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            frame = ++frames_;
+            draws = draws_;
+            executes = executes_;
+            // The immediate context belongs to the thread that draws: the timer is closed only when that is this one.
+            if (drawThread_ == GetCurrentThreadId() && context_) {
+                host_->d3d11_hooks_bypass(1);
+                gpu_.end(context_.Get());
+                host_->d3d11_hooks_bypass(0);
+            } else if (drawThread_) {
+                ++otherThread_;
+            }
+            text = census_.finish();
+            if (schedule_.next(now, draws_))
+                census_.begin(frame + 1);
+            captures = schedule_.total();
+            draws_ = executes_ = 0;
+            if (now - lastLog_ >= 10000) {
+                logNow = lastLog_ != 0;
+                fps = logNow ? 1000.0 * static_cast<double>(frame - lastFrames_) / static_cast<double>(now - lastLog_) : 0;
+                timed = gpu_.take(mean, worst);
+                lastLog_ = now;
+                lastFrames_ = frame;
+            }
+        }
+        host_->d3d11_hooks_rescan();
+        if (!text.empty())
+            write(text);
+        if (logNow) {
+            SqvfrGpuLoad load = sqvfr::sized<SqvfrGpuLoad>();
+            host_->gpu_load_latest(&load);
+            log("dr2: frame %llu, %.1f fps, GPU %.2f ms (max %.2f, %d timed), GPU load %.0f%%, last frame %u draws %u command "
+                "lists, frames ended on another thread %llu, %d captures; shaders seen vs %llu ps %llu, dumped %llu",
+                static_cast<unsigned long long>(frame), fps, mean, worst, timed, load.valid ? load.busy : -1.0, draws, executes,
+                static_cast<unsigned long long>(otherThread_), captures, count(SQVFR_MVS_COUNT_SESSION_VERTEX_SHADERS),
+                count(SQVFR_MVS_COUNT_SESSION_PIXEL_SHADERS), count(SQVFR_MVS_COUNT_SHADERS_DUMPED));
+            char s[160];
+            std::snprintf(s, sizeof s, "%s: %.0f fps, %d Bilder aufgezeichnet", mode_name(), fps, captures);
+            status.set("state", s);
+        }
+    }
+
+    void session_destroyed() override {
+        if (hooked_)
+            host_->d3d11_hooks_uninstall();
+        hooked_ = false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        gpu_.reset();
+        census_ = dr2::Census();
+        context_.Reset();
+        drawThread_ = 0;
+    }
+
+private:
+    bool qvfr() const { return mode_ != dr2::Mode::analysis; }
+    const char* mode_name() const {
+        return mode_ == dr2::Mode::crop ? "Crop" : mode_ == dr2::Mode::periphery ? "Randbild" : "Original";
+    }
+    template <class F> void observe(void* ctx, F&& f) {
+        auto* c = static_cast<ID3D11DeviceContext*>(ctx);
+        std::lock_guard<std::mutex> lock(mutex_);
+        drawThread_ = GetCurrentThreadId();
+        gpu_.begin(c);
+        f(c);
+    }
+    void note_other_context(void* ctx) {
+        if (otherContexts_++ < 4)
+            log("dr2: targets bound on another immediate context %p", ctx);
+    }
+    void write(const std::string& text) {
+        if (file_.empty()) {
+            SYSTEMTIME t;
+            GetLocalTime(&t);
+            wchar_t name[64];
+            swprintf_s(name, L"\\dr2-census-%02u%02u-%02u%02u%02u.txt", t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+            file_ = std::wstring(host_->log_dir()) + name;
+        }
+        FILE* f = nullptr;
+        if (_wfopen_s(&f, file_.c_str(), L"ab") || !f) {
+            log("dr2: the analysis file can't be written");
+            return;
+        }
+        std::fwrite(text.data(), 1, text.size(), f);
+        std::fputs("\n========\n", f);
+        std::fclose(f);
+        log("dr2: frame recorded (%zu bytes)", text.size());
+    }
+    unsigned long long count(int32_t what) const { return host_->multi_view_shaders_count(what); }
+    template <class... A> void log(const char* format, A... args) const {
+        char line[512];
+        std::snprintf(line, sizeof line, format, args...);
+        host_->log(SQVFR_LOG_INFO, line);
+    }
+
+    const SqvfrHost* host_;
+    dr2::Mode mode_ = dr2::Mode::crop;
+    float fov_[8] = {};         // the thread of xrLocateViews
+    std::int32_t eye_[8] = {};  // the thread of xrEndFrame
+    int fovLogs_ = 0, eyeLogs_ = 0;
+    bool on_ = true, dump_ = false, shaders_ = false;
+    std::atomic<bool> hooked_{false};
+    std::mutex mutex_;  // the observers (the drawing thread) and frame_end (the thread of xrEndFrame)
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
+    dr2::Census census_;
+    dr2::GpuClock gpu_;
+    dr2::CaptureSchedule schedule_;
+    DWORD drawThread_ = 0;
+    std::uint64_t frames_ = 0, lastFrames_ = 0, otherThread_ = 0;
+    std::uint32_t draws_ = 0, executes_ = 0;
+    std::atomic<int> otherContexts_{0};
+    ULONGLONG lastLog_ = 0;
+    std::wstring file_;
+};
+
+Dr2Mod* Dr2Mod::self = nullptr;
+
+}  // namespace
+
+extern "C" __declspec(dllexport) const SqvfrMod* sqvfr_mod_entry(const SqvfrHost* host) {
+    if (!host || host->abi != SQVFR_ABI_VERSION || !host->gameId || std::strcmp(host->gameId, kGameId) != 0)
+        return nullptr;
+    static Dr2Mod mod(host);
+    Dr2Mod::self = &mod;
+    static const SqvfrMod table = sqvfr::mod_table(mod, kGameId);
+    return &table;
+}

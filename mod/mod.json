@@ -1,0 +1,24 @@
+{
+  "id": "dirtrally2",
+  "name": "DiRT Rally 2.0",
+  "description": "Quad-View und View-Crop fuer DiRT Rally 2.0 (experimentell, ueber OpenComposite)",
+  "author": "raspberryHub",
+  "version": "0.3.0",
+  "source": "https://example.com/local-only/dirtrally2-sqvfr",
+  "license": "MIT",
+  "dll": "sim-qvfr-dirtrally2.dll",
+  "minSimQvfr": "2.0.6",
+  "experimental": true,
+  "games": [{
+    "id": "dr2",
+    "name": "DiRT Rally 2.0",
+    "short": "DR2",
+    "exe": "dirtrally2.exe",
+    "steamFolder": "DiRT Rally 2.0",
+    "steamAppId": "690790",
+    "openvr": { "dll": "openvr_api.dll", "provide": "opencomposite" },
+    "image": "separateViews",
+    "accent": "#d9480f",
+    "features": { "fovCrop": true }
+  }]
+}
