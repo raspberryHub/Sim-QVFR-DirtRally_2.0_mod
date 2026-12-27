@@ -3,8 +3,11 @@
 #include <d3dcompiler.h>
 #include <windows.h>
 
+#include <cstdio>
 #include <cstring>
+#include <iterator>
 
+#include "mask_readers.h"
 #include "mod_multi_view.hpp"
 
 namespace dr2 {
@@ -76,6 +79,32 @@ float4 Focus(float4 p : SV_Position) : SV_Target {
     float slope = clamp((cov + 0.02 * 0.8) / (max(var, 0) + 0.02), 0.1, 1.2);
     float3 ratio = clamp((detail + kDark) / (before + kDark), 1.0 / 16, 16);
     return float4(saturate(after * pow(ratio, slope)), 1);
+}
+
+// The game's mask of the eye, brought to the focus view's pixels: the eye's four nearest, those at the focus pixel's own
+// distance foremost, so that a shadow stays on the thing it falls on. Where none of them is at that distance (leaves,
+// the road far off), all four as they are: picking one there would show the eye's coarse pixels as squares.
+Texture2D<float4> eyeMask : register(t0);
+Texture2DMS<float> depth : register(t1);
+float4 Mask(float4 p : SV_Position) : SV_Target {
+    float2 at = box.xy + (p.xy - place.xy) / sizes.xy * box.zw - 0.5;
+    int2 base = int2(floor(at));
+    float2 f = at - base;
+    float here = 1 - depth.Load(int2(p.xy), 0);  // goes as 1 / distance
+    float4 sum = 0;
+    float weight = 0;
+    [unroll] for (int j = 0; j < 2; ++j)
+        [unroll] for (int i = 0; i < 2; ++i) {
+            int2 q = clamp(base + int2(i, j), 0, int2(sizes.zw) - 1);
+            float off = 1e6;  // the nearest of the eye pixel's samples: it may hold several things
+            [unroll] for (int s = 0; s < 4; ++s)
+                off = min(off, abs(1 - depth.Load(q, s) - here));
+            off = min(off / max(here, 1e-7) / 0.02, 1e4);
+            float w = abs(1 - i - f.x) * abs(1 - j - f.y) * (1 / (1 + off * off * off * off) + 0.03) + 1e-6;
+            sum += eyeMask.Load(int3(q, 0)) * w;
+            weight += w;
+        }
+    return sum / weight;
 }
 )";
 
@@ -152,9 +181,9 @@ bool QuadView::attach(ID3D11Device* device) {
     }
     const Bypass own(host_);
     device_ = device;
-    Ptr<ID3DBlob> vs, resolve, focus;
+    Ptr<ID3DBlob> vs, resolve, focus, mask;
     if (!compile("VS", "vs_5_0", &vs, error) || !compile("Resolve", "ps_5_0", &resolve, error) ||
-        !compile("Focus", "ps_5_0", &focus, error))
+        !compile("Focus", "ps_5_0", &focus, error) || !compile("Mask", "ps_5_0", &mask, error))
         return false;
     const CD3D11_BUFFER_DESC remap(sizeof(sqvfr::MultiViewPixelRemap), D3D11_BIND_CONSTANT_BUFFER);
     const CD3D11_BUFFER_DESC constants(48, D3D11_BIND_CONSTANT_BUFFER);
@@ -165,6 +194,7 @@ bool QuadView::attach(ID3D11Device* device) {
               SUCCEEDED(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &vs_)) &&
               SUCCEEDED(device->CreatePixelShader(resolve->GetBufferPointer(), resolve->GetBufferSize(), nullptr, &resolvePs_)) &&
               SUCCEEDED(device->CreatePixelShader(focus->GetBufferPointer(), focus->GetBufferSize(), nullptr, &focusPs_)) &&
+              SUCCEEDED(device->CreatePixelShader(mask->GetBufferPointer(), mask->GetBufferSize(), nullptr, &maskPs_)) &&
               SUCCEEDED(device->CreateBuffer(&remap, nullptr, &pixelRemap_)) &&
               SUCCEEDED(device->CreateBuffer(&constants, nullptr, &constants_)) &&
               SUCCEEDED(device->CreateSamplerState(&smp, &linear_)) && SUCCEEDED(device->CreateRasterizerState(&raster, &plain_));
@@ -191,6 +221,11 @@ void QuadView::detach() {
     vs_.Reset();
     resolvePs_.Reset();
     focusPs_.Reset();
+    maskPs_.Reset();
+    masks_[0] = masks_[1] = Mask();
+    depth_.Reset();
+    depthOf_.Reset();
+    depthView_.Reset();
     linear_.Reset();
     plain_.Reset();
     pixelRemap_.Reset();
@@ -198,7 +233,7 @@ void QuadView::detach() {
     for (Target* t : {&focusHdr_[0], &focusHdr_[1], &eyeHdr_[0], &eyeHdr_[1], &focusFinal_, &atlas_})
         *t = Target();
     rasters_.clear();
-    moved_.clear();
+    pixelShaders_.clear();
     bound_.Reset();
     device_.Reset();
     room_ = false;
@@ -228,12 +263,17 @@ void QuadView::targets(std::uint32_t n, void* const* rtvs, void* dsv) {
     // Every bound target has to have the room (D3D11 wants them one size anyway).
     room_ = (bound_ || z) && (!bound_ || sqvfr::texture_widened(host_, bound_.Get(), w)) &&
             (!z || sqvfr::texture_widened(host_, z.Get(), w));
+    if (room_)
+        depth_ = z;
+    else
+        depth_.Reset();
     if (room_ && !on_) {
         const Ptr<ID3D11Device> device = waiting_;
-        const Ptr<ID3D11Resource> bound = bound_;
+        const Ptr<ID3D11Resource> bound = bound_, deep = depth_;
         if (attach(device.Get())) {
             room_ = newPass_ = true;
             bound_ = bound;
+            depth_ = deep;
         }
     }
 }
@@ -243,6 +283,7 @@ void QuadView::begin_eye(ID3D11DeviceContext* c) {
     e = Eye();
     e.started = true;
     e.view = order_[eye_];
+    masks_[0].from = masks_[1].from = nullptr;
     const float(&edges)[4] = edges_[e.view];
     float(&box)[4] = record_.focusTan[e.view];
     std::memcpy(record_.outerTan[e.view], edges, sizeof edges);
@@ -274,18 +315,88 @@ ID3D11RasterizerState* QuadView::scissored(ID3D11RasterizerState* state, bool& h
     return r.on.Get();
 }
 
-ID3D11PixelShader* QuadView::moved(ID3D11PixelShader* shader) {
-    if (!shader)
-        return nullptr;
-    auto [it, fresh] = moved_.try_emplace(shader);
-    if (fresh) {
-        it->second.first = shader;  // held, so its address stays its own
-        UINT size = sizeof(void*);
-        ID3D11PixelShader* twin = nullptr;
-        if (SUCCEEDED(shader->GetPrivateData(sqvfr::kMultiViewPixelPositionTwin, &size, &twin)) && twin)
-            it->second.second.Attach(twin);
+const QuadView::PixelShader& QuadView::pixel_shader(ID3D11PixelShader* shader) {
+    auto [it, fresh] = pixelShaders_.try_emplace(shader);
+    PixelShader& p = it->second;
+    if (!fresh)
+        return p;
+    p.game = shader;
+    ++shadersMet;
+    UINT size = sizeof(void*);
+    ID3D11PixelShader* twin = nullptr;
+    if (SUCCEEDED(shader->GetPrivateData(sqvfr::kMultiViewPixelPositionTwin, &size, &twin)) && twin)
+        p.moved.Attach(twin);
+    std::uint32_t sum[4] = {};
+    size = sizeof sum;
+    if (FAILED(shader->GetPrivateData(sqvfr::kShaderChecksum, &size, sum)) || size != sizeof sum)
+        return p;
+    ++shadersNamed;
+    const auto* const end = std::end(kMaskReaders);
+    const auto* const at = std::lower_bound(std::begin(kMaskReaders), end, sum, [](const MaskReader& r, const std::uint32_t* s) {
+        return std::lexicographical_compare(r.checksum, r.checksum + 4, s, s + 4);
+    });
+    if (at != end && std::equal(sum, sum + 4, at->checksum)) {
+        ++shadersListed;
+        p.slot[0] = at->shadow;
+        p.slot[1] = at->occlusion;
     }
-    return it->second.second.Get();
+    return p;
+}
+
+// The wide mask of kind `kind` made from what the game has bound, once an eye. False: not a mask as known.
+bool QuadView::mask(ID3D11DeviceContext* c, int kind, ID3D11ShaderResourceView* game) {
+    Mask& m = masks_[kind];
+    if (!game || !depth_) {
+        maskMiss = game ? "no depth bound" : "no mask bound";
+        return false;
+    }
+    Ptr<ID3D11Resource> r;
+    game->GetResource(&r);
+    if (m.from && m.from == r.Get())
+        return true;
+    Ptr<ID3D11Texture2D> t, z;
+    if (FAILED(r.As(&t)) || FAILED(depth_.As(&z)))
+        return false;
+    D3D11_TEXTURE2D_DESC td, zd;
+    t->GetDesc(&td);
+    z->GetDesc(&zd);
+    D3D11_SHADER_RESOURCE_VIEW_DESC v;
+    game->GetDesc(&v);
+    if (td.Width != eyeW_ || td.Height != eyeH_ || td.SampleDesc.Count != 1 || zd.Format != DXGI_FORMAT_R24G8_TYPELESS ||
+        zd.SampleDesc.Count != 4 || (v.Format != DXGI_FORMAT_R8_UNORM && v.Format != DXGI_FORMAT_R8G8_UNORM)) {
+        char b[160];
+        std::snprintf(b, sizeof b, "mask %ux%u x%u format %d, depth format %d x%u", td.Width, td.Height, td.SampleDesc.Count,
+                      static_cast<int>(v.Format), static_cast<int>(zd.Format), zd.SampleDesc.Count);
+        maskMiss = b;
+        return false;
+    }
+    if (m.format != v.Format) {
+        m.wide = Target();
+        m.format = make(m.wide, eyeW_ + focusW_, std::max(eyeH_, focusH_), v.Format, v.Format) ? v.Format : DXGI_FORMAT_UNKNOWN;
+        if (m.format == DXGI_FORMAT_UNKNOWN) {
+            maskMiss = "no wide mask texture";
+            return false;
+        }
+    }
+    if (depthOf_ != depth_) {
+        depthView_.Reset();
+        depthOf_.Reset();
+        const CD3D11_SHADER_RESOURCE_VIEW_DESC d(D3D11_SRV_DIMENSION_TEXTURE2DMS, DXGI_FORMAT_R24_UNORM_X8_TYPELESS);
+        if (FAILED(device_->CreateShaderResourceView(z.Get(), &d, &depthView_))) {
+            maskMiss = "no view of the depth";
+            return false;
+        }
+        depthOf_ = depth_;
+    }
+    const Eye& e = eyes_[eye_];
+    ID3D11ShaderResourceView* const in[2] = {game, depthView_.Get()};
+    own_->PSSetShaderResources(0, 2, in);
+    const float k[12] = {e.box.x, e.box.y, e.box.w, e.box.h, roomRect_.w, roomRect_.h, static_cast<float>(eyeW_),
+                         static_cast<float>(eyeH_), roomRect_.x, roomRect_.y, 0, 0};
+    full_screen(m.wide.target.Get(), roomRect_, maskPs_.Get(), k);
+    run(c);
+    m.from = r.Get();
+    return true;
 }
 
 void QuadView::redraw(ID3D11DeviceContext* c, const SqvfrDrawCall& d) {
@@ -320,7 +431,23 @@ void QuadView::redraw(ID3D11DeviceContext* c, const SqvfrDrawCall& d) {
     }
     Ptr<ID3D11PixelShader> ps;
     c->PSGetShader(&ps, nullptr, nullptr);
-    ID3D11PixelShader* const twin = moved(ps.Get());
+    const PixelShader* const shader = ps ? &pixel_shader(ps.Get()) : nullptr;
+    // With both masks at the focus view's own pixels the game's shader is right as it is; else its position twin reads
+    // the eye's.
+    Ptr<ID3D11ShaderResourceView> was[2];
+    bool fine = fineMasks && shader && (shader->slot[0] >= 0 || shader->slot[1] >= 0);
+    for (int k = 0; k < 2 && fine; ++k)
+        if (shader->slot[k] >= 0) {
+            c->PSGetShaderResources(shader->slot[k], 1, &was[k]);
+            fine = mask(c, k, was[k].Get());
+        }
+    ID3D11PixelShader* const twin = !fine && shader ? shader->moved.Get() : nullptr;
+    if (fine) {
+        ++stats_.masked;
+        for (int k = 0; k < 2; ++k)
+            if (shader->slot[k] >= 0)
+                c->PSSetShaderResources(shader->slot[k], 1, masks_[k].wide.view.GetAddressOf());
+    }
     if (twin && !remapBound_) {
         c->PSSetConstantBuffers(sqvfr::kMultiViewPixelRemapSlot, 1, pixelRemap_.GetAddressOf());
         remapBound_ = true;
@@ -346,6 +473,10 @@ void QuadView::redraw(ID3D11DeviceContext* c, const SqvfrDrawCall& d) {
     }
     if (twin)
         c->PSSetShader(ps.Get(), nullptr, 0);
+    if (fine)
+        for (int k = 0; k < 2; ++k)
+            if (shader->slot[k] >= 0)
+                c->PSSetShaderResources(shader->slot[k], 1, was[k].GetAddressOf());
     c->RSSetState(raster.Get());
     c->RSSetViewports(nv, &vp);
     c->RSSetScissorRects(ns, ns ? &scissor : nullptr);
@@ -396,8 +527,8 @@ void QuadView::draw(ID3D11DeviceContext* c, const SqvfrDrawCall& d) {
     }
 }
 
-void QuadView::full_screen(ID3D11RenderTargetView* target, float w, float h, ID3D11PixelShader* ps, const float (&k)[12]) {
-    const D3D11_VIEWPORT vp = {0, 0, w, h, 0, 1};
+void QuadView::full_screen(ID3D11RenderTargetView* target, const RectF& at, ID3D11PixelShader* ps, const float (&k)[12]) {
+    const D3D11_VIEWPORT vp = {at.x, at.y, at.w, at.h, 0, 1};
     own_->UpdateSubresource(constants_.Get(), 0, nullptr, k, 0, 0);
     own_->OMSetRenderTargets(1, &target, nullptr);
     own_->RSSetViewports(1, &vp);
@@ -421,11 +552,11 @@ void QuadView::capture(ID3D11DeviceContext* c, ID3D11ShaderResourceView* scene) 
     const Eye& e = eyes_[eye_];
     own_->PSSetShaderResources(0, 1, &scene);
     const float room[12] = {0, 0, 0, 0, 0, 0, 0, 0, roomRect_.x, roomRect_.y, 0, 0};
-    full_screen(focusHdr_[eye_].target.Get(), roomRect_.w, roomRect_.h, resolvePs_.Get(), room);
+    full_screen(focusHdr_[eye_].target.Get(), {0, 0, roomRect_.w, roomRect_.h}, resolvePs_.Get(), room);
     const float eye[12] = {0, 0, 0, 0, 0, 0, 0, 0, static_cast<float>(e.cropX), static_cast<float>(e.cropY), 0, 0};
     const float w = std::min(e.box.w + 2 * kMargin + 2, static_cast<float>(eyeW_ - e.cropX));
     const float h = std::min(e.box.h + 2 * kMargin + 2, static_cast<float>(eyeH_ - e.cropY));
-    full_screen(eyeHdr_[eye_].target.Get(), std::ceil(w), std::ceil(h), resolvePs_.Get(), eye);
+    full_screen(eyeHdr_[eye_].target.Get(), {0, 0, std::ceil(w), std::ceil(h)}, resolvePs_.Get(), eye);
     run(c);
 }
 
@@ -491,7 +622,7 @@ ID3D11Texture2D* QuadView::atlas(ID3D11DeviceContext* c, void* const (&eyes)[2],
         const float x = static_cast<float>(i * cell);
         const float k[12] = {e.box.x, e.box.y, e.box.w, e.box.h, roomRect_.w, roomRect_.h, ew, eh,
                              static_cast<float>(e.cropX), static_cast<float>(e.cropY), x, 0};
-        full_screen(focusFinal_.target.Get(), roomRect_.w, roomRect_.h, focusPs_.Get(), k);
+        full_screen(focusFinal_.target.Get(), {0, 0, roomRect_.w, roomRect_.h}, focusPs_.Get(), k);
         ID3D11ShaderResourceView* const none[3] = {};
         own_->PSSetShaderResources(0, 3, none);
         own_->CopySubresourceRegion(atlas_.texture.Get(), 0, i * cell, eyeH_, 0, focusFinal_.texture.Get(), 0, nullptr);

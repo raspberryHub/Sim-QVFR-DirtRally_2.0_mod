@@ -35,6 +35,7 @@ private:
     };
     std::string texture(void* resource);
     std::string view_texture(void* view);
+    void constants(ID3D11DeviceContext* c);
     std::string inputs(ID3D11DeviceContext* c, bool compute);
     std::string vertex_shader(ID3D11DeviceContext* c, std::string& note);
     std::string pixel_shader(ID3D11DeviceContext* c, std::string& note);

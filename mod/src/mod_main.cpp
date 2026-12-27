@@ -20,6 +20,7 @@
 
 #include "capture_schedule.h"
 #include "census.h"
+#include "compute_names.h"
 #include "eye_size.h"
 #include "gpu_clock.h"
 #include "mod.hpp"
@@ -69,6 +70,7 @@ public:
 
     explicit Dr2Mod(const SqvfrHost* host) : host_(host), room_(host), quad_(host) {
         on_ = sqvfr::setting_on(host, "census", true);
+        quad_.fineMasks = sqvfr::setting_on(host, "fine_shadows", true);
         dump_ = sqvfr::setting_on(host, "dump_shaders", false);
         mode_ = dr2::parse_mode(sqvfr::setting_choice(host, "mode", "crop"));
         schedule_.everyMs = static_cast<std::uint64_t>(sqvfr::setting_int(host, "census_every", 15)) * 1000;
@@ -91,18 +93,26 @@ public:
 
     void instance_created(const wchar_t* ini, const wchar_t*) override {
         const std::string sha = exe_sha256();
-        log("dr2: 0.5.1, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
+        log("dr2: 0.6.2, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
             sha == kKnownExe ? "known build" : "unknown build");
         status.set("state", "Gestartet, wartet auf das Spielbild");
         if (!hooks())
             return;
+        if (on_) {  // before the core's own hooks, on a device they have not touched
+            std::wstring logs = host_->log_dir();
+            while (!logs.empty() && (logs.back() == L'\\' || logs.back() == L'/'))
+                logs.pop_back();
+            for (const wchar_t* sub : {L"\\captures", L"\\captures\\shaders"})
+                CreateDirectoryW((logs + sub).c_str(), nullptr);
+            log("dr2: naming the compute shaders: %s", dr2::ComputeNames::install(logs + L"\\captures\\shaders").c_str());
+        }
         host_->multi_view_shaders_option(SQVFR_MVS_KEEP_DEVICE_HOOKS, 1);
         host_->multi_view_shaders_option(SQVFR_MVS_ADOPT_EXISTING_DEVICE, 1);
         host_->multi_view_shaders_option(SQVFR_MVS_PIXEL_POSITION_TWINS, 1);
         host_->multi_view_shaders_option(SQVFR_MVS_MARK_SEEN, 1);
         if (on_ && dump_)
             host_->multi_view_shaders_option(SQVFR_MVS_DUMP_SHADERS, 1);
-        shaders_ = host_->multi_view_shaders_install(ini, 1, 0) != 0;
+        shaders_ = host_->multi_view_shaders_install(ini, 1, 1) != 0;
         log("dr2: shader service %s", shaders_ ? "on" : "unavailable (shaders stay unnamed)");
     }
 
@@ -361,13 +371,17 @@ public:
                     quad_.sharpness(sharpX, sharpY);
                 }
                 const double n = q.frames ? static_cast<double>(q.frames) : 1.0;
-                log("dr2: focus views: %llu of %llu frames composed, per frame %.0f draws repeated (%.0f skipped, %.2f ms CPU), "
+                log("dr2: focus views: %llu of %llu frames composed, per frame %.0f draws repeated (%.0f with fine shadows, %.0f skipped, %.2f ms CPU), "
                     "%.2f scene ends; focus view at %.0f%% x %.0f%% of the native eye's density; last miss: %s%s%s",
                     static_cast<unsigned long long>(q.composed), static_cast<unsigned long long>(q.frames),
-                    static_cast<double>(q.redraws) / n, static_cast<double>(q.skipped) / n, q.redrawMs / n,
+                    static_cast<double>(q.redraws) / n, static_cast<double>(q.masked) / n, static_cast<double>(q.skipped) / n, q.redrawMs / n,
                     static_cast<double>(q.captures) / n, 100 * sharpX * layout_.outer, 100 * sharpY * layout_.outer,
                     miss.empty() ? "none" : miss.c_str(), error.empty() ? "" : "; off: ",
                     error.c_str());
+                log("dr2: compute shaders: %u named, %u new files", dr2::ComputeNames::seen.load(), dr2::ComputeNames::written.load());
+                log("dr2: fine shadows %s: %u pixel shaders met, %u named, %u of the list; last mask not made: %s",
+                    quad_.fineMasks ? "on" : "off", quad_.shadersMet, quad_.shadersNamed, quad_.shadersListed,
+                    quad_.maskMiss.empty() ? "none" : quad_.maskMiss.c_str());
             }
             char s[160];
             std::snprintf(s, sizeof s, "%s: %.0f fps, %d Bilder aufgezeichnet", mode_name(), fps, captures);

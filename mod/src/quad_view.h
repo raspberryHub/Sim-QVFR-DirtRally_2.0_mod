@@ -42,7 +42,7 @@ public:
     void frame_end();  // xrEndFrame, before record() and atlas(): the frame is let go at the next one's first bind
 
     struct Stats {
-        std::uint64_t frames = 0, composed = 0, redraws = 0, skipped = 0, captures = 0;
+        std::uint64_t frames = 0, composed = 0, redraws = 0, skipped = 0, captures = 0, masked = 0;
         double redrawMs = 0;
     };
     Stats take_stats();
@@ -54,6 +54,11 @@ public:
     }
     const std::string& last_miss() const { return miss_; }
     std::string error;
+    // Pixel shaders met: all, those with a checksum (none: the core was not asked to name them), those of the list; and
+    // why the last wide mask was not made.
+    unsigned shadersMet = 0, shadersNamed = 0, shadersListed = 0;
+    std::string maskMiss;
+    bool fineMasks = true;  // the shadow and occlusion masks at the focus view's own resolution
 
 private:
     template <class T> using Ptr = Microsoft::WRL::ComPtr<T>;
@@ -70,7 +75,15 @@ private:
         ID3D11Resource* finalTexture = nullptr;  // compared, never used
         void* submitted = nullptr;               // the swapchain image it was copied to
     };
-    struct Shaders;
+    struct PixelShader {
+        Ptr<ID3D11PixelShader> game, moved;  // the game's, held so its address stays its own; its position twin
+        int slot[2] = {-1, -1};              // where it loads the shadow and the occlusion mask, if that is all it does
+    };                                       // with the screen position (mask_readers.h)
+    struct Mask {
+        Target wide;  // laid out as the scene target: the focus view's mask in the room
+        DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+        ID3D11Resource* from = nullptr;  // the game's mask it was made of for this eye; compared, never used
+    };
 
     bool attach(ID3D11Device* device);
     bool make(Target& t, std::uint32_t w, std::uint32_t h, DXGI_FORMAT texture, DXGI_FORMAT view);
@@ -78,8 +91,9 @@ private:
     void capture(ID3D11DeviceContext* c, ID3D11ShaderResourceView* scene);
     void redraw(ID3D11DeviceContext* c, const SqvfrDrawCall& d);
     ID3D11RasterizerState* scissored(ID3D11RasterizerState* state, bool& hadScissor);
-    ID3D11PixelShader* moved(ID3D11PixelShader* shader);
-    void full_screen(ID3D11RenderTargetView* target, float w, float h, ID3D11PixelShader* ps, const float (&k)[12]);
+    const PixelShader& pixel_shader(ID3D11PixelShader* shader);
+    bool mask(ID3D11DeviceContext* c, int kind, ID3D11ShaderResourceView* game);
+    void full_screen(ID3D11RenderTargetView* target, const RectF& at, ID3D11PixelShader* ps, const float (&k)[12]);
     void run(ID3D11DeviceContext* c);
 
     const SqvfrHost* host_;
@@ -92,7 +106,7 @@ private:
     Ptr<ID3D11Device> device_;
     Ptr<ID3D11DeviceContext> own_;  // deferred: the game's state comes back after each run
     Ptr<ID3D11VertexShader> vs_;
-    Ptr<ID3D11PixelShader> resolvePs_, focusPs_;
+    Ptr<ID3D11PixelShader> resolvePs_, focusPs_, maskPs_;
     Ptr<ID3D11SamplerState> linear_;
     Ptr<ID3D11RasterizerState> plain_;
     Ptr<ID3D11Buffer> pixelRemap_, constants_;
@@ -103,6 +117,10 @@ private:
     bool newPass_ = false;        // no draw since the last bind
     bool remapBound_ = false;
     Ptr<ID3D11Resource> bound_;   // the bound first colour target
+    Ptr<ID3D11Resource> depth_;   // the bound depth, when it is a widened one
+    Ptr<ID3D11Resource> depthOf_; // whose view the next is
+    Ptr<ID3D11ShaderResourceView> depthView_;
+    Mask masks_[2];
     int eye_ = 0;
     Eye eyes_[2];
     int order_[2] = {0, 1};       // the view each drawn eye is, as the last frame's copies showed
@@ -115,7 +133,7 @@ private:
         bool scissor = false;
     };
     std::unordered_map<ID3D11RasterizerState*, Raster> rasters_;
-    std::unordered_map<ID3D11PixelShader*, std::pair<Ptr<ID3D11PixelShader>, Ptr<ID3D11PixelShader>>> moved_;
+    std::unordered_map<ID3D11PixelShader*, PixelShader> pixelShaders_;
     Stats stats_;
     std::string miss_;
 };

@@ -1,5 +1,7 @@
 #include "census.h"
 
+#include "compute_names.h"
+
 #include <d3d11_1.h>
 #include <wrl/client.h>
 
@@ -325,6 +327,54 @@ void Census::copy(const SqvfrCopyCall& k) {
          k.dstSub, k.dstX, k.dstY, x ? x->left : 0, x ? x->top : 0, x ? x->right : 0, x ? x->bottom : 0);
 }
 
+// What the compute stage's constant buffers and samplers hold, as hex words. Waits for the GPU: a few times a session.
+void Census::constants(ID3D11DeviceContext* c) {
+    static int left = 8;
+    if (left-- <= 0)
+        return;
+    ComPtr<ID3D11Device> d;
+    c->GetDevice(&d);
+    for (UINT slot = 0; slot < D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT; ++slot) {
+        ComPtr<ID3D11Buffer> b, copy;
+        c->CSGetConstantBuffers(slot, 1, &b);
+        if (!b)
+            continue;
+        D3D11_BUFFER_DESC bd;
+        b->GetDesc(&bd);
+        const UINT words = std::min<UINT>(bd.ByteWidth, 2048) / 4;
+        bd.Usage = D3D11_USAGE_STAGING;
+        bd.BindFlags = bd.MiscFlags = 0;
+        bd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (FAILED(d->CreateBuffer(&bd, nullptr, &copy)))
+            continue;
+        c->CopyResource(copy.Get(), b.Get());
+        if (FAILED(c->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &m)))
+            continue;
+        line("  cb%u %u bytes", slot, bd.ByteWidth);
+        for (UINT i = 0; i < words; i += 16) {
+            std::string t;
+            char x[12];
+            for (UINT k = i; k < std::min(words, i + 16); ++k) {
+                std::snprintf(x, sizeof x, " %08x", static_cast<const std::uint32_t*>(m.pData)[k]);
+                t += x;
+            }
+            line("   %4u%s", i / 4, t.c_str());
+        }
+        c->Unmap(copy.Get(), 0);
+    }
+    for (UINT slot = 0; slot < 4; ++slot) {
+        ComPtr<ID3D11SamplerState> s;
+        c->CSGetSamplers(slot, 1, &s);
+        if (!s)
+            continue;
+        D3D11_SAMPLER_DESC sd;
+        s->GetDesc(&sd);
+        line("  s%u filter %x address %d,%d,%d compare %d border %g", slot, static_cast<unsigned>(sd.Filter), sd.AddressU,
+             sd.AddressV, sd.AddressW, sd.ComparisonFunc, sd.BorderColor[0]);
+    }
+}
+
 void Census::dispatch(ID3D11DeviceContext* c, std::uint32_t x, std::uint32_t y, std::uint32_t z) {
     if (!on_)
         return;
@@ -339,7 +389,14 @@ void Census::dispatch(ID3D11DeviceContext* c, std::uint32_t x, std::uint32_t y, 
         }
     ComPtr<ID3D11ComputeShader> s;
     c->CSGetShader(&s, nullptr, nullptr);
-    line("DISPATCH %u,%u,%u cs %p%s in%s", x, y, z, static_cast<void*>(s.Get()), out.c_str(), inputs(c, true).c_str());
+    std::uint64_t name = 0;
+    UINT size = sizeof name;
+    if (!s || FAILED(s->GetPrivateData(kComputeName, &size, &name)))
+        name = 0;
+    line("DISPATCH %u,%u,%u cs %016llx%s in%s", x, y, z, static_cast<unsigned long long>(name), out.c_str(), inputs(c, true).c_str());
+    // The shadow mask: one channel written from the multisampled depth.
+    if (out.find(" R8 x1)") != std::string::npos && inputs(c, true).find("R24G8T x4") != std::string::npos)
+        constants(c);
 }
 
 void Census::clear(void* view, bool depth, float value) {
