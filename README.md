@@ -2,7 +2,7 @@
 
 Community-Mod für [Sim-QVFR](https://github.com/Williem3/Sim-QVFR). Ziel: Quad-View mit Eye-Tracking und View-Crop.
 
-**Stand: 0.4.0, View-Crop und Platz für den Fokusbereich.** Das Spiel zeichnet nur noch den eingestellten Ausschnitt, in voller Schärfe. Quad-View (scharfer Fokusbereich) und Eye-Tracking fehlen noch.
+**Stand: 0.5.0, erster Quad-View (experimentell).** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
 
 ## Modus
 
@@ -10,11 +10,19 @@ In den Einstellungen der Mod, gilt ab dem nächsten Spielstart:
 
 | Modus | Wirkung |
 | --- | --- |
+| Quad-View | Randbild in der Randauflösung, scharfer Fokusbereich folgt dem Blick, View-Crop wirkt mit |
 | View-Crop (Standard) | Ausschnitt aus der Seite „View crop“, volle Schärfe |
 | Nur Randbild | Test: Ausschnitt in der Randauflösung (`periphery_scale`), überall unscharf |
 | Original | wie ohne Mod, zum Vergleich |
 
-Den Crop vor dem Spielstart einstellen. Ob DiRT Rally 2.0 einer Änderung während des Spiels folgt, ist noch nicht geprüft.
+Crop, Randauflösung und Fokusdichte vor dem Spielstart einstellen.
+
+### Grenzen des Fokusbereichs
+
+- Schatten, Umgebungsschatten und Spiegelungen haben dort die Auflösung des Randbilds.
+- Belichtung, Farben und Leuchten werden aus dem fertigen Augenbild übernommen, nicht neu berechnet.
+- Einblendungen im Bild bleiben so scharf wie das Randbild.
+- Jeder Zeichenaufruf der Szene läuft doppelt. Das kostet CPU-Zeit.
 
 ## Voraussetzungen
 
@@ -25,7 +33,7 @@ Den Crop vor dem Spielstart einstellen. Ob DiRT Rally 2.0 einer Änderung währe
 
 ## Performance-Overlay
 
-Ein- und ausschalten mit der Overlay-Taste aus dem Launcher (**Headset › Hotkeys**, Standard Strg+Alt+P). Die Fokuswerte im Headset-Menü haben noch keine Wirkung, die Randauflösung nur im Modus „Nur Randbild“.
+Ein- und ausschalten mit der Overlay-Taste aus dem Launcher (**Headset › Hotkeys**, Standard Strg+Alt+P). Die Größe des Fokusbereichs wirkt im Modus „Quad-View“ sofort, die Auflösungen ab dem nächsten Spielstart.
 
 ## Bauen
 

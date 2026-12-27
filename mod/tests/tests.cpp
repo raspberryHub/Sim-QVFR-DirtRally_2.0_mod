@@ -17,11 +17,13 @@
 #include "mod.hpp"
 
 using Microsoft::WRL::ComPtr;
-static int failures = 0;
+int failures = 0;
+void test_quad_view();  // quad_tests.cpp
 #define CHECK(x) \
     do { if (!(x)) { ++failures; std::printf("FAILED line %d: %s\n", __LINE__, #x); } } while (0)
 
 static SqvfrD3D11Observers obs = {};
+static bool quadMode = false;
 static int installs = 0, uninstalls = 0, bypass = 0;
 static std::string logText;
 static wchar_t dir[MAX_PATH];
@@ -46,6 +48,7 @@ static void test_schedule() {
 static void test_eye_size() {
     using dr2::Mode;
     CHECK(dr2::parse_mode("crop") == Mode::crop && dr2::parse_mode("") == Mode::crop);
+    CHECK(dr2::parse_mode("quad") == Mode::quad && dr2::offer_scale(Mode::quad, 0.6) == 1.0);
     CHECK(dr2::parse_mode("periphery") == Mode::periphery && dr2::parse_mode("analysis") == Mode::analysis);
     const double s = dr2::offer_scale(Mode::crop, 0.23) * 0.23;
     CHECK(s > 0.9999 && s < 1.0001);
@@ -123,6 +126,10 @@ static SqvfrHost make_host() {
     h.log = [](int32_t, const char* m) { logText += m; logText += '\n'; };
     h.log_dir = []() -> const wchar_t* { return dir; };
     h.mod_setting = [](const SqvfrHost*, const char* key, char* out, uint32_t size) -> int32_t {
+        if (quadMode && std::strcmp(key, "mode") == 0) {
+            strcpy_s(out, size, "quad");
+            return 4;
+        }
         if (std::strcmp(key, "census_every") != 0)
             return -1;
         strcpy_s(out, size, "1");
@@ -236,6 +243,7 @@ int main(int argc, char** argv) {
     test_room_size();
     if (argc < 2)
         return 2;
+    quadMode = argc > 2 && std::strcmp(argv[2], "quad") == 0;
     GetTempPathW(MAX_PATH, dir);
     wcscat_s(dir, L"dr2-tests");
     CreateDirectoryW(dir, nullptr);
@@ -258,6 +266,7 @@ int main(int argc, char** argv) {
     CHECK(entry(&wrong) == nullptr);
     static SqvfrHost host = make_host();
     test_room_resolve(&host);
+    test_quad_view();
     const SqvfrMod* m = entry(&host);
     CHECK(m && std::strcmp(m->gameId, "dr2") == 0);
     CHECK(m->has_qvfr(m->self) == 1);
@@ -276,9 +285,12 @@ int main(int argc, char** argv) {
     start.layout = &layout;
     CHECK(m->qvfr_start(m->self, &start) == 1);
     const double offered = m->qvfr_offer_scale(m->self, &layout) * layout.outer;
-    CHECK(offered > 0.9999 && offered < 1.0001);
+    CHECK(quadMode ? offered > 0.2299 && offered < 0.2301 : offered > 0.9999 && offered < 1.0001);
     m->views_offered(m->self, 4412, 2833);
-    CHECK(rule.width == 4412 && rule.height == 2833 && rule.extraWidth == 1880 && rule.extraHeight == 0 && rule.minSamples == 2);
+    if (quadMode)
+        CHECK(rule.width == 4412 && rule.height == 2833 && rule.extraWidth > 0 && rule.minSamples == 2 && obs.size == 0);
+    else
+        CHECK(rule.width == 0);  // View-Crop: the targets stay as the game asks
     SqvfrView views[2] = {sqvfr::sized<SqvfrView>(), sqvfr::sized<SqvfrView>()};
     views[0].fov[0] = -0.8f;
     m->qvfr_note_views(m->self, views, 2);
@@ -300,6 +312,18 @@ int main(int argc, char** argv) {
         const int32_t rects[2][4] = {{0, 0, 256, 200}, {0, 0, 256, 200}};
         float uv[4][4] = {};
         CHECK(m->qvfr_views_atlas_rects(m->self, eyes, rects, uv) == nullptr);
+    }
+    if (quadMode) {
+        // Every entry the core calls around a frame, with nothing widened: no four views, no hang.
+        const float tan[2][2] = {};
+        const int32_t valid[2] = {1, 1};
+        m->qvfr_set_gaze(m->self, tan, valid, 1);
+        m->qvfr_set_live(m->self, 0.3, 0.25, 1, 1);
+        SqvfrViews4Frame record = sqvfr::sized<SqvfrViews4Frame>();
+        CHECK(m->qvfr_take_frame(m->self, &record) == 0);
+        CHECK(obs.resolve_replace && obs.resolve_replace(s.c.Get(), s.eye.Get(), 0, s.msaa.Get(), 0, 10) == 0);
+    } else {
+        CHECK(!obs.resolve_replace);
     }
     const size_t sizes = logText.find("eyes submitted: 256 x 200 (shown 256 x 200)");
     CHECK(sizes != std::string::npos && logText.find("eyes submitted", sizes + 1) == std::string::npos);

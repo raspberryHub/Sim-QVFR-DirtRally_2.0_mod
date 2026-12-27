@@ -1,8 +1,8 @@
 // DiRT Rally 2.0 for Sim-QVFR (SPDX-License-Identifier: MIT). Built on the Sim-QVFR mod SDK.
 //
-// Version 0.4: the view crop, and room for a focus view beside each eye in the game's multisampled targets (room.h),
-// nothing drawn there yet. The core narrows the view and offers the game a smaller image for each eye; the game
-// draws both eyes as it always does and no focus view is made yet (no atlas: the headset shows the eyes as drawn).
+// Version 0.5: Quad View and the view crop. The core narrows the view and offers the game a smaller image for each eye.
+// With Quad View the game's multisampled targets are made wider (room.h), every draw into them is repeated there zoomed
+// to the focus box, and the core composes the four views (quad_view.h).
 // Beside it the analysis: the mod watches the game's D3D11 calls through the core's hooks and writes single frames to
 // dr2-census-<start>.txt beside the session log.
 // It works at the D3D11 level only: no code or memory of the game is read or changed.
@@ -12,6 +12,7 @@
 #include <wrl/client.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -24,6 +25,7 @@
 #include "mod.hpp"
 #include "mod_multi_view.hpp"
 #include "mod_status.hpp"
+#include "quad_view.h"
 #include "room.h"
 
 namespace {
@@ -65,10 +67,9 @@ class Dr2Mod final : public sqvfr::Mod {
 public:
     static Dr2Mod* self;  // the observers are plain functions
 
-    explicit Dr2Mod(const SqvfrHost* host) : host_(host), room_(host) {
+    explicit Dr2Mod(const SqvfrHost* host) : host_(host), room_(host), quad_(host) {
         on_ = sqvfr::setting_on(host, "census", true);
         dump_ = sqvfr::setting_on(host, "dump_shaders", false);
-        roomOn_ = sqvfr::setting_on(host, "room", true);
         mode_ = dr2::parse_mode(sqvfr::setting_choice(host, "mode", "crop"));
         schedule_.everyMs = static_cast<std::uint64_t>(sqvfr::setting_int(host, "census_every", 15)) * 1000;
     }
@@ -90,7 +91,7 @@ public:
 
     void instance_created(const wchar_t* ini, const wchar_t*) override {
         const std::string sha = exe_sha256();
-        log("dr2: 0.4.0, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
+        log("dr2: 0.5.0, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
             sha == kKnownExe ? "known build" : "unknown build");
         status.set("state", "Gestartet, wartet auf das Spielbild");
         if (!hooks())
@@ -109,6 +110,9 @@ public:
     bool qvfr_start(const SqvfrQvfrStart& start) override {
         const SqvfrLayout& l = *start.layout;
         layout_ = l;
+        boxX_ = start.focusFraction;
+        boxY_ = start.focusFractionY;
+        quad_.box(boxX_, boxY_, l.cropWidth, l.cropHeight);
         log("dr2: QVFR start: outer %.3f, crop keeps %.3f x %.3f of the eye, offered at %.3f of the outer size", l.outer,
             l.cropWidth, l.cropHeight, dr2::offer_scale(mode_, l.outer));
         return true;
@@ -116,6 +120,13 @@ public:
     void qvfr_note_views(const SqvfrView* v, uint32_t n) override {
         if (n < 2)
             return;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (int e = 0; e < 2; ++e) {
+                const float t[4] = {std::tan(v[e].fov[0]), std::tan(v[e].fov[1]), std::tan(v[e].fov[2]), std::tan(v[e].fov[3])};
+                quad_.eye_edges(e, t);
+            }
+        }
         float now[8];
         std::memcpy(now, v[0].fov, sizeof v[0].fov);
         std::memcpy(now + 4, v[1].fov, sizeof v[1].fov);
@@ -129,8 +140,22 @@ public:
         log("dr2: view given to the game (left/right/up/down, rad): %.4f %.4f %.4f %.4f | %.4f %.4f %.4f %.4f", now[0], now[1],
             now[2], now[3], now[4], now[5], now[6], now[7]);
     }
-    // No focus views yet: null, and the core submits the game's eyes as they are. The sizes go into the log.
-    void* qvfr_views_atlas_rects(void* const (&eyes)[2], const int32_t (&rects)[2][4], float (&)[4][4]) override {
+    void qvfr_set_gaze(const float (&tan)[2][2], const int32_t (&valid)[2], bool) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (int e = 0; e < 2; ++e)
+            quad_.gaze(e, valid[e] ? tan[e][0] : 0, valid[e] ? tan[e][1] : 0);
+    }
+    void qvfr_set_live(double x, double y, double, bool) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        quad_.box(boxX_ = x, boxY_ = y, layout_.cropWidth, layout_.cropHeight);
+    }
+    bool qvfr_take_frame(SqvfrViews4Frame& f) override { return qvfr_latest_frame(f); }
+    bool qvfr_latest_frame(SqvfrViews4Frame& f) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return quad() && quad_.record(f);
+    }
+    // Null, and the core submits the game's eyes as they are: menus, and the modes without focus views.
+    void* qvfr_views_atlas_rects(void* const (&eyes)[2], const int32_t (&rects)[2][4], float (&uv)[4][4]) override {
         std::int32_t now[8] = {};
         for (int e = 0; e < 2; ++e) {
             if (!eyes[e])
@@ -148,12 +173,16 @@ public:
             log("dr2: eyes submitted: %d x %d (shown %d x %d) | %d x %d (shown %d x %d)", now[0], now[1], now[2], now[3], now[4],
                 now[5], now[6], now[7]);
         }
-        return nullptr;
+        if (!quad())
+            return nullptr;
+        std::lock_guard<std::mutex> lock(mutex_);
+        // The immediate context belongs to the thread that draws.
+        return context_ && drawThread_ == GetCurrentThreadId() ? quad_.atlas(context_.Get(), eyes, uv) : nullptr;
     }
 
     void views_offered(uint32_t w, uint32_t h) override {
         log("dr2: each eye offered %u x %u", w, h);
-        if (!room() || (w == offered_[0] && h == offered_[1]))
+        if (!quad() || (w == offered_[0] && h == offered_[1]))
             return;
         offered_[0] = w;
         offered_[1] = h;
@@ -169,6 +198,7 @@ public:
         rule.extraWidth = size.extraWidth;
         rule.extraHeight = size.extraHeight;
         rule.reportAskedDesc = 1;
+        quad_.sizes(w, h, size.focusWidth, size.focusHeight);
         const bool taken = size.extraWidth && sqvfr::texture_widen(host_, &rule);
         log("dr2: room for a focus view of %u x %u: %u wider, %u taller: %s", size.focusWidth, size.focusHeight, size.extraWidth,
             size.extraHeight, taken ? "asked" : "refused, the targets stay as they are");
@@ -193,19 +223,26 @@ public:
             std::lock_guard<std::mutex> lock(mutex_);
             gpu_.reset();
             room_.reset();
+            if (quad())
+                quad_.session(d);
             census_ = dr2::Census();
             draws_ = 0;
             context_ = c;
         }
         SqvfrD3D11Observers o = sqvfr::sized<SqvfrD3D11Observers>();
         o.targets = [](void* ctx, uint32_t n, void* const* rtvs, void* dsv) {
-            self->observe(ctx, [&](auto* x) { self->census_.targets(x, n, rtvs, dsv, false); });
+            self->observe(ctx, [&](auto* x) { self->census_.targets(x, n, rtvs, dsv, false);
+                if (self->quad())
+                    self->quad_.targets(n, rtvs, dsv);
+            });
         };
         o.other_targets = [](void* ctx, uint32_t, void* const*, void*) { self->note_other_context(ctx); };
         o.draw_call_after = [](void* ctx, const SqvfrDrawCall* k) {
             self->observe(ctx, [&](auto* x) {
                 ++self->draws_;
                 self->census_.draw(x, *k);
+                if (self->quad())
+                    self->quad_.draw(x, *k);
             });
         };
         o.execute = [](void* ctx, void*) {
@@ -217,7 +254,7 @@ public:
         o.resolve = [](void* ctx, void* dst, uint32_t ds, void* src, uint32_t, uint32_t f) {
             self->observe(ctx, [&](auto*) { self->census_.resolve(dst, ds, src, f); });
         };
-        if (room())
+        if (quad())
             o.resolve_replace = [](void* ctx, void* dst, uint32_t ds, void* src, uint32_t ss, uint32_t f) -> int32_t {
                 bool done = false;
                 self->observe(ctx, [&](auto* x) { done = self->room_.resolve(x, dst, ds, src, ss, f); });
@@ -233,10 +270,12 @@ public:
             self->observe(ctx, [&](auto*) { self->census_.clear(v, true, z); });
         };
         o.copy_after = [](void* ctx, const SqvfrCopyCall* k, int32_t) {
-            self->observe(ctx, [&](auto*) {
+            self->observe(ctx, [&](auto* x) {
                 self->census_.copy(*k);
+                if (self->quad())
+                    self->quad_.copied(x, k->dst, k->src);
                 SqvfrTextureWidened w;
-                if (self->room() && sqvfr::texture_widened(self->host_, k->dst, w) !=
+                if (self->quad() && sqvfr::texture_widened(self->host_, k->dst, w) !=
                                         sqvfr::texture_widened(self->host_, k->src, w))
                     ++self->badCopies_;
             });
@@ -280,6 +319,7 @@ public:
             } else if (drawThread_) {
                 ++otherThread_;
             }
+            quad_.frame_end();
             text = census_.finish();
             if (on_ && schedule_.next(now, draws_))
                 census_.begin(frame + 1);
@@ -304,13 +344,30 @@ public:
                 static_cast<unsigned long long>(frame), fps, mean, worst, timed, load.valid ? load.busy : -1.0, draws, executes,
                 static_cast<unsigned long long>(otherThread_), captures, count(SQVFR_MVS_COUNT_SESSION_VERTEX_SHADERS),
                 count(SQVFR_MVS_COUNT_SESSION_PIXEL_SHADERS), count(SQVFR_MVS_COUNT_SHADERS_DUMPED));
-            if (room())
+            if (quad())
                 log("dr2: room: %llu textures widened (%.0f MB more), %llu resolves done for the game (%llu failed), %llu copies "
                     "between widened and unwidened textures",
                     count(SQVFR_MVS_COUNT_TEXTURES_WIDENED),
                     static_cast<double>(count(SQVFR_MVS_COUNT_WIDENED_EXTRA_BYTES)) / 1048576.0,
                     static_cast<unsigned long long>(room_.resolves), static_cast<unsigned long long>(room_.failed),
                     static_cast<unsigned long long>(badCopies_));
+            if (quad()) {
+                dr2::QuadView::Stats q;
+                std::string miss, error;
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    q = quad_.take_stats();
+                    miss = quad_.last_miss();
+                    error = quad_.error;
+                }
+                const double n = q.frames ? static_cast<double>(q.frames) : 1.0;
+                log("dr2: focus views: %llu of %llu frames composed, per frame %.0f draws repeated (%.0f skipped, %.2f ms CPU), "
+                    "%.2f scene ends; last miss: %s%s%s",
+                    static_cast<unsigned long long>(q.composed), static_cast<unsigned long long>(q.frames),
+                    static_cast<double>(q.redraws) / n, static_cast<double>(q.skipped) / n, q.redrawMs / n,
+                    static_cast<double>(q.captures) / n, miss.empty() ? "none" : miss.c_str(), error.empty() ? "" : "; off: ",
+                    error.c_str());
+            }
             char s[160];
             std::snprintf(s, sizeof s, "%s: %.0f fps, %d Bilder aufgezeichnet", mode_name(), fps, captures);
             status.set("state", s);
@@ -324,6 +381,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         gpu_.reset();
         room_.reset();
+        quad_.detach();
         census_ = dr2::Census();
         context_.Reset();
         drawThread_ = 0;
@@ -331,10 +389,10 @@ public:
 
 private:
     bool qvfr() const { return mode_ != dr2::Mode::analysis; }
-    bool room() const { return qvfr() && roomOn_; }
-    bool hooks() const { return on_ || room(); }
+    bool quad() const { return mode_ == dr2::Mode::quad; }
+    bool hooks() const { return on_ || quad(); }
     const char* mode_name() const {
-        return mode_ == dr2::Mode::crop ? "Crop" : mode_ == dr2::Mode::periphery ? "Randbild" : "Original";
+        return mode_ == dr2::Mode::quad ? "Quad-View" : mode_ == dr2::Mode::crop ? "Crop" : mode_ == dr2::Mode::periphery ? "Randbild" : "Original";
     }
     template <class F> void observe(void* ctx, F&& f) {
         auto* c = static_cast<ID3D11DeviceContext*>(ctx);
@@ -374,8 +432,9 @@ private:
 
     const SqvfrHost* host_;
     dr2::Mode mode_ = dr2::Mode::crop;
-    bool roomOn_ = true;
     dr2::Room room_;
+    dr2::QuadView quad_;
+    double boxX_ = 0.25, boxY_ = 0.25;
     SqvfrLayout layout_ = {};
     std::uint32_t offered_[2] = {};
     std::uint64_t badCopies_ = 0;
