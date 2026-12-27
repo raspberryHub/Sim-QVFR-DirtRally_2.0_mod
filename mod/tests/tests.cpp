@@ -1,7 +1,7 @@
 // Runs without the game: the schedule, then the built DLL with a stand-in host table on a WARP device, its observers
 // called as the core would for a small frame (MSAA scene, resolve, full-screen pass, copy).
 #include <windows.h>
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 
@@ -13,6 +13,7 @@
 
 #include "../src/capture_schedule.h"
 #include "../src/eye_size.h"
+#include "../src/room.h"
 #include "mod.hpp"
 
 using Microsoft::WRL::ComPtr;
@@ -53,6 +54,66 @@ static void test_eye_size() {
     CHECK(dr2::offer_scale(Mode::periphery, 0.23) == 1.0);
 }
 
+static void* wideTexture = nullptr;  // the one the stand-in core calls widened
+static SqvfrTextureWidenRule rule = {};
+
+static void test_room_size() {
+    // The recorded launch: 4412 x 2833 of a 4412 x 3542 eye, a focus view of 42.5% x 34% of it.
+    dr2::RoomSize r = dr2::room_size(4412, 2833, 1.0, 0.8, 0.425, 0.34);
+    CHECK(r.focusWidth == 1880 && r.focusHeight == 1208);
+    CHECK(r.extraWidth == 1880 && r.extraHeight == 0);
+    r = dr2::room_size(1000, 400, 1.0, 0.4, 0.5, 0.6);
+    CHECK(r.focusHeight == 600 && r.extraHeight == 200);
+    r = dr2::room_size(16000, 1000, 1.0, 1.0, 1.0, 1.0);
+    CHECK(16000 + r.extraWidth <= 16384);
+    CHECK(dr2::room_size(0, 0, 1, 1, 1, 1).extraWidth == 0 && dr2::room_size(100, 100, 1, 1, 0, 0).extraWidth == 0);
+}
+
+// A 4x target of 96 x 40 the game asked as 64 x 40: the resolve brings the eye's part over, texel for texel.
+static void test_room_resolve(const SqvfrHost* h) {
+    ComPtr<ID3D11Device> d;
+    ComPtr<ID3D11DeviceContext> c;
+    CHECK(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d, nullptr, &c)));
+    if (!d)
+        return;
+    ComPtr<ID3D11Texture2D> wide, eye, back;
+    D3D11_TEXTURE2D_DESC t = {96, 40, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {4, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+    CHECK(SUCCEEDED(d->CreateTexture2D(&t, nullptr, &wide)));
+    t.Width = 64;
+    t.SampleDesc.Count = 1;
+    CHECK(SUCCEEDED(d->CreateTexture2D(&t, nullptr, &eye)));
+    t.Usage = D3D11_USAGE_STAGING;
+    t.BindFlags = 0;
+    t.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    CHECK(SUCCEEDED(d->CreateTexture2D(&t, nullptr, &back)));
+    ComPtr<ID3D11RenderTargetView> v;
+    CHECK(SUCCEEDED(d->CreateRenderTargetView(wide.Get(), nullptr, &v)));
+    ComPtr<ID3D11DeviceContext1> c1;
+    CHECK(SUCCEEDED(c.As(&c1)));
+    const float red[4] = {1, 0, 0, 1}, green[4] = {0, 1, 0, 1}, blue[4] = {0, 0, 1, 1};
+    const D3D11_RECT left = {0, 0, 32, 40}, right = {32, 0, 64, 40}, room = {64, 0, 96, 40};
+    c1->ClearView(v.Get(), red, &left, 1);
+    c1->ClearView(v.Get(), green, &right, 1);
+    c1->ClearView(v.Get(), blue, &room, 1);
+    dr2::Room r(h);
+    CHECK(!r.resolve(c.Get(), eye.Get(), 0, wide.Get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM));  // not widened: the game's own
+    wideTexture = wide.Get();
+    CHECK(r.resolve(c.Get(), eye.Get(), 0, wide.Get(), 0, DXGI_FORMAT_R8G8B8A8_UNORM) && r.resolves == 1);
+    wideTexture = nullptr;
+    c->CopyResource(back.Get(), eye.Get());
+    D3D11_MAPPED_SUBRESOURCE m = {};
+    CHECK(SUCCEEDED(c->Map(back.Get(), 0, D3D11_MAP_READ, 0, &m)));
+    int wrong = 0;
+    if (m.pData) {
+        for (int y = 0; y < 40; ++y)
+            for (int x = 0; x < 64; ++x)
+                wrong += reinterpret_cast<const std::uint32_t*>(static_cast<const char*>(m.pData) + y * m.RowPitch)[x] !=
+                         (x < 32 ? 0xFF0000FFu : 0xFF00FF00u);
+        c->Unmap(back.Get(), 0);
+    }
+    CHECK(m.pData && wrong == 0);
+}
+
 static SqvfrHost make_host() {
     SqvfrHost h = {};
     h.size = sizeof h;
@@ -79,6 +140,17 @@ static SqvfrHost make_host() {
     h.multi_view_shaders_count = [](int32_t) -> uint64_t { return 0; };
     h.nvapi_query = [](void*, SqvfrNvapiSupport*) {};
     h.gpu_load_latest = [](SqvfrGpuLoad*) -> int32_t { return 0; };
+    h.texture_widen = [](const SqvfrTextureWidenRule* r) -> int32_t { rule = *r; return 1; };
+    h.texture_widened = [](void* t, SqvfrTextureWidened* out) -> int32_t {
+        if (!t || t != wideTexture)
+            return 0;
+        out->askedWidth = 64;
+        out->askedHeight = out->height = 40;
+        out->width = 96;
+        out->format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        out->samples = 4;
+        return 1;
+    };
     return h;
 }
 
@@ -161,6 +233,7 @@ struct Scene {
 int main(int argc, char** argv) {
     test_schedule();
     test_eye_size();
+    test_room_size();
     if (argc < 2)
         return 2;
     GetTempPathW(MAX_PATH, dir);
@@ -184,6 +257,7 @@ int main(int argc, char** argv) {
     wrong.gameId = "lmu";
     CHECK(entry(&wrong) == nullptr);
     static SqvfrHost host = make_host();
+    test_room_resolve(&host);
     const SqvfrMod* m = entry(&host);
     CHECK(m && std::strcmp(m->gameId, "dr2") == 0);
     CHECK(m->has_qvfr(m->self) == 1);
@@ -194,6 +268,8 @@ int main(int argc, char** argv) {
     m->instance_created(m->self, L"", L"views4");
     SqvfrLayout layout = sqvfr::sized<SqvfrLayout>();
     layout.outer = 0.23;
+    layout.focus = 0.425;
+    layout.focusHeight = 0.34;
     layout.cropWidth = 1;
     layout.cropHeight = 0.8;
     SqvfrQvfrStart start = sqvfr::sized<SqvfrQvfrStart>();
@@ -201,6 +277,8 @@ int main(int argc, char** argv) {
     CHECK(m->qvfr_start(m->self, &start) == 1);
     const double offered = m->qvfr_offer_scale(m->self, &layout) * layout.outer;
     CHECK(offered > 0.9999 && offered < 1.0001);
+    m->views_offered(m->self, 4412, 2833);
+    CHECK(rule.width == 4412 && rule.height == 2833 && rule.extraWidth == 1880 && rule.extraHeight == 0 && rule.minSamples == 2);
     SqvfrView views[2] = {sqvfr::sized<SqvfrView>(), sqvfr::sized<SqvfrView>()};
     views[0].fov[0] = -0.8f;
     m->qvfr_note_views(m->self, views, 2);
