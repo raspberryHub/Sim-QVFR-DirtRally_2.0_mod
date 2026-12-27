@@ -21,8 +21,8 @@ public:
 
     // The launch's sizes: the eye offered and the focus view's room beside it.
     void sizes(std::uint32_t eyeW, std::uint32_t eyeH, std::uint32_t focusW, std::uint32_t focusH);
-    // The box as shares of the whole (uncropped) eye; `keptW`, `keptH` the crop's.
-    void box(double shareX, double shareY, double keptW, double keptH);
+    // The box as shares of the eye the game draws. The core hands them over with the crop already worked in.
+    void box(double shareX, double shareY);
     void eye_edges(int view, const float (&tangents)[4]);  // left, right, up, down
     void gaze(int view, float x, float y);
 
@@ -46,6 +46,12 @@ public:
         double redrawMs = 0;
     };
     Stats take_stats();
+    // Focus view pixels per eye pixel, across and down: 1 is no sharper than the periphery.
+    void sharpness(double& x, double& y) const {
+        const RectF& b = eyes_[0].box;
+        x = b.w > 0 ? focusW_ / b.w : 0;
+        y = b.h > 0 ? focusH_ / b.h : 0;
+    }
     const std::string& last_miss() const { return miss_; }
     std::string error;
 
@@ -78,7 +84,7 @@ private:
 
     const SqvfrHost* host_;
     std::uint32_t eyeW_ = 0, eyeH_ = 0, focusW_ = 0, focusH_ = 0;
-    double shareX_ = 0.25, shareY_ = 0.25, keptW_ = 1, keptH_ = 1;
+    double shareX_ = 0.25, shareY_ = 0.25;
     float edges_[2][4] = {}, gaze_[2][2] = {};
     bool on_ = false, ended_ = false;
     Ptr<ID3D11Device> waiting_;

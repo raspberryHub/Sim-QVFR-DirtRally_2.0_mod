@@ -67,6 +67,12 @@ static void test_room_size() {
     CHECK(r.extraWidth == 1880 && r.extraHeight == 0);
     r = dr2::room_size(1000, 400, 1.0, 0.4, 0.5, 0.6);
     CHECK(r.focusHeight == 600 && r.extraHeight == 200);
+    // Sides cropped to 80% and top and bottom to 50%, the periphery at 60%: a box of 25% x 20% of the whole 4000 x 3000 eye
+    // at 150% has 1500 x 900 pixels, and lies over 600 x 360 of the drawn eye's (2.5 times: 150 / 60 each way).
+    r = dr2::room_size(1920, 900, 0.6 * 0.8, 0.6 * 0.5, 1.5 * 0.25, 1.5 * 0.2);
+    CHECK(r.focusWidth == 1504 && r.focusHeight == 904);
+    CHECK(r.focusWidth / (1920 * 0.25 / 0.8) > 2.49 && r.focusWidth / (1920 * 0.25 / 0.8) < 2.52);
+    CHECK(r.focusHeight / (900 * 0.2 / 0.5) > 2.49 && r.focusHeight / (900 * 0.2 / 0.5) < 2.52);
     r = dr2::room_size(16000, 1000, 1.0, 1.0, 1.0, 1.0);
     CHECK(16000 + r.extraWidth <= 16384);
     CHECK(dr2::room_size(0, 0, 1, 1, 1, 1).extraWidth == 0 && dr2::room_size(100, 100, 1, 1, 0, 0).extraWidth == 0);

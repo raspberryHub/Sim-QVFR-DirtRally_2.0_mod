@@ -2,7 +2,7 @@
 
 Community-Mod für [Sim-QVFR](https://github.com/Williem3/Sim-QVFR). Ziel: Quad-View mit Eye-Tracking und View-Crop.
 
-**Stand: 0.5.0, erster Quad-View (experimentell).** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
+**Stand: 0.5.1, erster Quad-View (experimentell).** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
 
 ## Modus
 

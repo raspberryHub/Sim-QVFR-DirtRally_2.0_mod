@@ -113,11 +113,9 @@ void QuadView::sizes(std::uint32_t eyeW, std::uint32_t eyeH, std::uint32_t focus
     roomRect_ = {static_cast<float>(eyeW), 0, static_cast<float>(focusW), static_cast<float>(focusH)};
 }
 
-void QuadView::box(double shareX, double shareY, double keptW, double keptH) {
+void QuadView::box(double shareX, double shareY) {
     shareX_ = shareX;
     shareY_ = shareY > 0 ? shareY : shareX;
-    keptW_ = keptW > 0 ? keptW : 1;
-    keptH_ = keptH > 0 ? keptH : 1;
 }
 
 void QuadView::eye_edges(int view, const float (&t)[4]) {
@@ -248,8 +246,8 @@ void QuadView::begin_eye(ID3D11DeviceContext* c) {
     const float(&edges)[4] = edges_[e.view];
     float(&box)[4] = record_.focusTan[e.view];
     std::memcpy(record_.outerTan[e.view], edges, sizeof edges);
-    focus_box(edges, static_cast<float>((edges[1] - edges[0]) / keptW_ * shareX_),
-              static_cast<float>((edges[2] - edges[3]) / keptH_ * shareY_), gaze_[e.view][0], gaze_[e.view][1], box);
+    focus_box(edges, static_cast<float>((edges[1] - edges[0]) * shareX_),
+              static_cast<float>((edges[2] - edges[3]) * shareY_), gaze_[e.view][0], gaze_[e.view][1], box);
     e.box = box_on_eye(edges, box, static_cast<float>(eyeW_), static_cast<float>(eyeH_));
     e.cropX = std::max(0, static_cast<int>(e.box.x) - kMargin);
     e.cropY = std::max(0, static_cast<int>(e.box.y) - kMargin);

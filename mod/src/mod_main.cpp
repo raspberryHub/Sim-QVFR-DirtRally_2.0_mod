@@ -91,7 +91,7 @@ public:
 
     void instance_created(const wchar_t* ini, const wchar_t*) override {
         const std::string sha = exe_sha256();
-        log("dr2: 0.5.0, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
+        log("dr2: 0.5.1, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
             sha == kKnownExe ? "known build" : "unknown build");
         status.set("state", "Gestartet, wartet auf das Spielbild");
         if (!hooks())
@@ -110,9 +110,7 @@ public:
     bool qvfr_start(const SqvfrQvfrStart& start) override {
         const SqvfrLayout& l = *start.layout;
         layout_ = l;
-        boxX_ = start.focusFraction;
-        boxY_ = start.focusFractionY;
-        quad_.box(boxX_, boxY_, l.cropWidth, l.cropHeight);
+        quad_.box(start.focusFraction, start.focusFractionY);
         log("dr2: QVFR start: outer %.3f, crop keeps %.3f x %.3f of the eye, offered at %.3f of the outer size", l.outer,
             l.cropWidth, l.cropHeight, dr2::offer_scale(mode_, l.outer));
         return true;
@@ -147,7 +145,7 @@ public:
     }
     void qvfr_set_live(double x, double y, double, bool) override {
         std::lock_guard<std::mutex> lock(mutex_);
-        quad_.box(boxX_ = x, boxY_ = y, layout_.cropWidth, layout_.cropHeight);
+        quad_.box(x, y);
     }
     bool qvfr_take_frame(SqvfrViews4Frame& f) override { return qvfr_latest_frame(f); }
     bool qvfr_latest_frame(SqvfrViews4Frame& f) override {
@@ -354,18 +352,21 @@ public:
             if (quad()) {
                 dr2::QuadView::Stats q;
                 std::string miss, error;
+                double sharpX = 0, sharpY = 0;
                 {
                     std::lock_guard<std::mutex> lock(mutex_);
                     q = quad_.take_stats();
                     miss = quad_.last_miss();
                     error = quad_.error;
+                    quad_.sharpness(sharpX, sharpY);
                 }
                 const double n = q.frames ? static_cast<double>(q.frames) : 1.0;
                 log("dr2: focus views: %llu of %llu frames composed, per frame %.0f draws repeated (%.0f skipped, %.2f ms CPU), "
-                    "%.2f scene ends; last miss: %s%s%s",
+                    "%.2f scene ends; focus view at %.0f%% x %.0f%% of the native eye's density; last miss: %s%s%s",
                     static_cast<unsigned long long>(q.composed), static_cast<unsigned long long>(q.frames),
                     static_cast<double>(q.redraws) / n, static_cast<double>(q.skipped) / n, q.redrawMs / n,
-                    static_cast<double>(q.captures) / n, miss.empty() ? "none" : miss.c_str(), error.empty() ? "" : "; off: ",
+                    static_cast<double>(q.captures) / n, 100 * sharpX * layout_.outer, 100 * sharpY * layout_.outer,
+                    miss.empty() ? "none" : miss.c_str(), error.empty() ? "" : "; off: ",
                     error.c_str());
             }
             char s[160];
@@ -434,7 +435,6 @@ private:
     dr2::Mode mode_ = dr2::Mode::crop;
     dr2::Room room_;
     dr2::QuadView quad_;
-    double boxX_ = 0.25, boxY_ = 0.25;
     SqvfrLayout layout_ = {};
     std::uint32_t offered_[2] = {};
     std::uint64_t badCopies_ = 0;

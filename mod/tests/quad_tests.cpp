@@ -237,7 +237,7 @@ void test_quad_view() {
         dr2::QuadView q(&h);
         g.quad = &q;
         q.sizes(W, H, FW, FH);
-        q.box(0.25, 0.25, 1, 0.8);  // of the uncropped eye: 31% of the kept height
+        q.box(0.25, 0.3125);
         const float right[4] = {-1.0f, 1.4f, 0.5f, -0.5f};
         q.eye_edges(0, eye);
         q.eye_edges(1, right);
@@ -250,6 +250,12 @@ void test_quad_view() {
         CHECK(q.error.empty());
         SqvfrViews4Frame f = sqvfr::sized<SqvfrViews4Frame>();
         CHECK(q.record(f));
+        // The box is exactly the share asked, so the focus view has the density it was sized for.
+        const float kept = f.outerTan[0][2] - f.outerTan[0][3], tall = f.focusTan[0][2] - f.focusTan[0][3];
+        CHECK(std::fabs(tall / kept - 0.3125f) < 1e-4f);
+        double sx = 0, sy = 0;
+        q.sharpness(sx, sy);
+        CHECK(std::fabs(sx - FW / (0.25 * W)) < 1e-3 && std::fabs(sy - FH / (0.3125 * H)) < 1e-3);
         ID3D11Texture2D* atlas = q.atlas(g.c.Get(), eyes, uv);
         CHECK((atlas != nullptr) == !swapped);  // the other order is learned from the first frame
         if (!atlas) {
