@@ -49,6 +49,23 @@ float4 beforeLeaves(V i, out float z : SV_Depth) : SV_Target {
     z = 0.98 + 0.019 * frac(sin(dot(k, float2(12.9898, 78.233))) * 43758.5453); return 0;
 }
 float4 makeLeavesMask(V i) : SV_Target { return 0.55 + 0.45 * sin(i.uv.x * 60) * cos(i.uv.y * 40); }
+// The shadow mask pass as the game has it: the pixel's place and depth through the inverse projection, the light from
+// where that is, in stripes finer than the eye's pixels. Its reads of the cascades and the edge mask must be the game's.
+cbuffer G : register(b0) { float4 globals[8]; };
+cbuffer Cam : register(b3) { float4 cam[8]; };
+cbuffer Sh : register(b5) { float4 cascades; };
+Texture2DMS<float> TDepthMS : register(t0);
+Texture2DArray<float> shadowDepthMaps : register(t1);
+Texture2D<uint> TMSAAMask : register(t2);
+RWTexture2D<unorm float> g_shadowMask : register(u0);
+float stripes(float2 uv) { return 0.55 + 0.4 * sin(uv.x * 330) * cos(uv.y * 210); }
+[numthreads(8, 8, 1)] void shadowCs(uint3 id : SV_DispatchThreadID) {
+    float2 ndc = (id.xy + 0.5) * globals[7].zw * float2(2, -2) + float2(-1, 1);
+    float4 p = cam[4] * ndc.x + cam[5] * ndc.y + cam[6] * TDepthMS.Load(id.xy, 0) + cam[7];
+    p.xyz /= p.w;  // on the plane z = -1: the tangents, as the test's camera has them
+    float2 uv = float2((p.x / -p.z + 1.2) / 2.1, (1.1 - p.y / -p.z) / 2);
+    g_shadowMask[id.xy] = stripes(uv) * cascades.x + shadowDepthMaps.Load(int4(0, 0, 0, 0)) + TMSAAMask.Load(int3(0, 0, 0));
+}
 Texture2D<float4> TShadowMask : register(t0);
 float4 shaded(V i) : SV_Target { return float4(pattern(i.uv) * TShadowMask.Load(int3(i.p.xy, 0)).r, 1); }
 Texture2DMS<float4> ms : register(t0);
@@ -68,7 +85,11 @@ struct Game {
     ComPtr<ID3D11DepthStencilState> writeZ, noZ;
     bool shadows = false;
     ComPtr<ID3D11PixelShader> leavesPs, leavesMaskPs;
-    bool leaves = false;
+    bool leaves = false, computed = false;
+    ComPtr<ID3D11ComputeShader> shadowCs;
+    ComPtr<ID3D11UnorderedAccessView> maskU;
+    ComPtr<ID3D11ShaderResourceView> depthS, cascadeS, edgeS;
+    ComPtr<ID3D11Buffer> gCb, camCb, shCb;
     ComPtr<ID3D11Texture2D> scene, depth, hdr, last[2], out[2];
     ComPtr<ID3D11RenderTargetView> sceneV, hdrV, lastV[2];
     ComPtr<ID3D11DepthStencilView> depthV;
@@ -94,7 +115,7 @@ struct Game {
         const UINT rs = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
         bool ok = texture(W + FW, 4, DXGI_FORMAT_R11G11B10_FLOAT, rs, scene) &&
                   texture(W + FW, 4, DXGI_FORMAT_R24G8_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE, depth) &&
-                  texture(W, 1, DXGI_FORMAT_R8_UNORM, rs, mask) &&
+                  texture(W, 1, DXGI_FORMAT_R8_UNORM, rs | D3D11_BIND_UNORDERED_ACCESS, mask) &&
                   texture(W, 1, DXGI_FORMAT_R11G11B10_FLOAT, rs, hdr);
         for (int i = 0; i < 2; ++i)
             ok = ok && texture(W, 1, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, rs, last[i]) &&
@@ -119,6 +140,28 @@ struct Game {
              SUCCEEDED(d->CreatePixelShader(bm->GetBufferPointer(), bm->GetBufferSize(), nullptr, &maskPs)) &&
              SUCCEEDED(d->CreatePixelShader(bs->GetBufferPointer(), bs->GetBufferSize(), nullptr, &shadedPs));
         if (!ok)
+            return false;
+        const ComPtr<ID3DBlob> bc = build("shadowCs", "cs_5_0");
+        const D3D11_TEXTURE2D_DESC cascade = {8, 8, 1, 4, DXGI_FORMAT_R32_TYPELESS, {1, 0}, D3D11_USAGE_DEFAULT,
+                                              D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE, 0, 0};
+        const D3D11_TEXTURE2D_DESC edge = {W, H, 1, 1, DXGI_FORMAT_R8_UINT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+        ComPtr<ID3D11Texture2D> cascadeT, edgeT;
+        const float globals[32] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.f / W, 1.f / H};
+        // Of the edges test_quad_view gives the eyes: tangents -1.2 to 0.9 and 1.1 to -0.9.
+        const float camera[32] = {9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
+                                  1.05f, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0.5f, -0.15f, 0.1f, -1, 1};
+        const float one[4] = {1, 0, 0, 0};
+        const CD3D11_BUFFER_DESC b128(128, D3D11_BIND_CONSTANT_BUFFER), b16(16, D3D11_BIND_CONSTANT_BUFFER);
+        const D3D11_SUBRESOURCE_DATA dg = {globals, 0, 0}, dc = {camera, 0, 0}, ds = {one, 0, 0};
+        const CD3D11_SHADER_RESOURCE_VIEW_DESC zs(D3D11_SRV_DIMENSION_TEXTURE2DMS, DXGI_FORMAT_R24_UNORM_X8_TYPELESS),
+            cs(D3D11_SRV_DIMENSION_TEXTURE2DARRAY, DXGI_FORMAT_R32_FLOAT, 0, 1, 0, 4);
+        if (!bc || FAILED(d->CreateComputeShader(bc->GetBufferPointer(), bc->GetBufferSize(), nullptr, &shadowCs)) ||
+            FAILED(d->CreateUnorderedAccessView(mask.Get(), nullptr, &maskU)) ||
+            FAILED(d->CreateTexture2D(&cascade, nullptr, &cascadeT)) || FAILED(d->CreateTexture2D(&edge, nullptr, &edgeT)) ||
+            FAILED(d->CreateShaderResourceView(depth.Get(), &zs, &depthS)) ||
+            FAILED(d->CreateShaderResourceView(cascadeT.Get(), &cs, &cascadeS)) ||
+            FAILED(d->CreateShaderResourceView(edgeT.Get(), nullptr, &edgeS)) || FAILED(d->CreateBuffer(&b128, &dg, &gCb)) ||
+            FAILED(d->CreateBuffer(&b128, &dc, &camCb)) || FAILED(d->CreateBuffer(&b16, &ds, &shCb)))
             return false;
         // Named as one of the game's that reads the shadow mask at t0 and nothing else.
         for (const dr2::MaskReader& m : dr2::kMaskReaders)
@@ -156,6 +199,44 @@ struct Game {
         k.entry = SQVFR_D3D11_DRAW;
         quad->draw(c.Get(), k);
     }
+    void compute_mask() {
+        c->OMSetRenderTargets(0, nullptr, nullptr);
+        void* none[1] = {nullptr};
+        quad->targets(0, none, nullptr);
+        ID3D11ShaderResourceView* const in[3] = {depthS.Get(), cascadeS.Get(), edgeS.Get()};
+        c->CSSetShader(shadowCs.Get(), nullptr, 0);
+        c->CSSetShaderResources(0, 3, in);
+        c->CSSetUnorderedAccessViews(0, 1, maskU.GetAddressOf(), nullptr);
+        c->CSSetConstantBuffers(0, 1, gCb.GetAddressOf());
+        c->CSSetConstantBuffers(3, 1, camCb.GetAddressOf());
+        c->CSSetConstantBuffers(5, 1, shCb.GetAddressOf());
+        c->Dispatch((W + 7) / 8, (H + 7) / 8, 1);
+        quad->dispatched(c.Get());
+        // The compute state is the game's again.
+        ID3D11ShaderResourceView* v[3] = {};
+        ID3D11Buffer* k[6] = {};
+        ComPtr<ID3D11UnorderedAccessView> u;
+        ComPtr<ID3D11ComputeShader> s;
+        c->CSGetShaderResources(0, 3, v);
+        c->CSGetConstantBuffers(0, 6, k);
+        c->CSGetUnorderedAccessViews(0, 1, &u);
+        c->CSGetShader(&s, nullptr, nullptr);
+        CHECK(v[0] == in[0] && v[1] == in[1] && v[2] == in[2] && k[0] == gCb.Get() && !k[1] && k[3] == camCb.Get() &&
+              k[5] == shCb.Get() && u == maskU && s == shadowCs);
+        for (auto* x : v)
+            if (x)
+                x->Release();
+        for (auto* x : k)
+            if (x)
+                x->Release();
+        c->ClearState();
+        const D3D11_VIEWPORT vp = {0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1};
+        c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        c->RSSetViewports(1, &vp);
+        c->VSSetShader(vs.Get(), nullptr, 0);
+        c->PSSetConstantBuffers(0, 1, cb.GetAddressOf());
+        c->OMSetDepthStencilState(noZ.Get(), 0);
+    }
     // One frame; `swapped`: the right eye first.
     void frame(bool swapped) {
         const D3D11_VIEWPORT vp = {0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1};
@@ -174,7 +255,10 @@ struct Game {
                 c->OMSetDepthStencilState(writeZ.Get(), 0);
                 pass(sceneV.Get(), depthV.Get(), nullptr, leaves ? leavesPs.Get() : beforePs.Get());
                 c->OMSetDepthStencilState(noZ.Get(), 0);
-                pass(maskV.Get(), nullptr, nullptr, leaves ? leavesMaskPs.Get() : maskPs.Get());
+                if (computed)
+                    compute_mask();
+                else
+                    pass(maskV.Get(), nullptr, nullptr, leaves ? leavesMaskPs.Get() : maskPs.Get());
                 pass(sceneV.Get(), depthV.Get(), maskS.Get(), shadedPs.Get());
                 ComPtr<ID3D11ShaderResourceView> in;
                 c->PSGetShaderResources(0, 1, &in);
@@ -227,9 +311,9 @@ struct Game {
 double srgb(double v) { return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055; }
 
 // The game's finished picture at (u, v) of the eye, 0..255 per channel.
-bool shadowed = false, leafy = false;
+bool shadowed = false, leafy = false, striped = false;
 void expected(double u, double v, int view, double (&out)[3]) {
-    const double lit = leafy ? 0.55 + 0.45 * std::sin(u * 60) * std::cos(v * 40) : !shadowed ? 1 : u + 0.3 * v < 0.72 ? 1 - 0.2 * v : 0.25;
+    const double lit = striped ? 0.55 + 0.4 * std::sin(u * 330) * std::cos(v * 210) : leafy ? 0.55 + 0.45 * std::sin(u * 60) * std::cos(v * 40) : !shadowed ? 1 : u + 0.3 * v < 0.72 ? 1 - 0.2 * v : 0.25;
     const double a = 0.5 + 0.35 * std::sin(u * 9 + view) * std::cos(v * 7) + 0.1 * std::sin(u * 260);
     const double c[3] = {a * 1.5, (a * 0.6 + 0.2 * v) * 1.5, (0.15 + 0.5 * u) * 1.5};
     for (int i = 0; i < 3; ++i)
@@ -427,5 +511,28 @@ void test_quad_view() {
         std::printf("quad: with leaves %.2f%% of the focus pixels clearly off\n", 100 * off);
         CHECK(off < 0.02);
     }
-    leafy = shadowed = false;
+    // The game's own shadow pass, run again for the focus view: stripes the eye's pixels can't hold.
+    g.leaves = leafy = false;
+    g.computed = striped = true;
+    const float square[4] = {-1.2f, 0.9f, 1.1f, -0.9f};
+    double offBy[2] = {1, 1};
+    for (int own = 1; own >= 0; --own) {
+        q.ownShadows = own != 0;
+        q.targets(0, none, nullptr);
+        q.frame_end();
+        q.take_stats();
+        q.eye_edges(0, square);
+        q.eye_edges(1, square);
+        g.frame(false);
+        CHECK(q.record(f));
+        ID3D11Texture2D* const third = q.atlas(g.c.Get(), eyes, uv);
+        const dr2::QuadView::Stats s = q.take_stats();
+        CHECK(third && s.shadows == (own ? 2u : 0u) && s.masked == 2);
+        if (third)
+            offBy[own] = clearly_off(g, uv, third, f, 8);
+        std::printf("quad: fine stripes, %s: %.2f%% of the focus pixels clearly off\n", own ? "computed for the focus view" : "brought up from the eye",
+                    100 * offBy[own]);
+    }
+    CHECK(offBy[1] < 0.02 && offBy[0] > 10 * offBy[1] + 0.1);
+    striped = shadowed = false;
 }

@@ -93,12 +93,12 @@ public:
 
     void instance_created(const wchar_t* ini, const wchar_t*) override {
         const std::string sha = exe_sha256();
-        log("dr2: 0.6.2, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
+        log("dr2: 0.7.0, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
             sha == kKnownExe ? "known build" : "unknown build");
         status.set("state", "Gestartet, wartet auf das Spielbild");
         if (!hooks())
             return;
-        if (on_) {  // before the core's own hooks, on a device they have not touched
+        if (on_ && dump_) {  // before the core's own hooks, on a device they have not touched
             std::wstring logs = host_->log_dir();
             while (!logs.empty() && (logs.back() == L'\\' || logs.back() == L'/'))
                 logs.pop_back();
@@ -271,6 +271,8 @@ public:
         o.dispatch = [](void* ctx, uint32_t x, uint32_t y, uint32_t z) {
             self->observe(ctx, [&](auto* k) { self->census_.dispatch(k, x, y, z); });
         };
+        if (quad())
+            o.dispatch_after = [](void* ctx) { self->observe(ctx, [&](auto* x) { self->quad_.dispatched(x); }); };
         o.clear_target = [](void* ctx, void* v, const float color[4]) {
             self->observe(ctx, [&](auto*) { self->census_.clear(v, false, color[0]); });
         };
@@ -378,9 +380,11 @@ public:
                     static_cast<double>(q.captures) / n, 100 * sharpX * layout_.outer, 100 * sharpY * layout_.outer,
                     miss.empty() ? "none" : miss.c_str(), error.empty() ? "" : "; off: ",
                     error.c_str());
-                log("dr2: compute shaders: %u named, %u new files", dr2::ComputeNames::seen.load(), dr2::ComputeNames::written.load());
-                log("dr2: fine shadows %s: %u pixel shaders met, %u named, %u of the list; last mask not made: %s",
+                if (dump_)
+                    log("dr2: compute shaders: %u named, %u new files", dr2::ComputeNames::seen.load(), dr2::ComputeNames::written.load());
+                log("dr2: fine shadows %s: %u pixel shaders met, %u named, %u of the list; %.2f shadow passes of its own a frame; last mask not made: %s",
                     quad_.fineMasks ? "on" : "off", quad_.shadersMet, quad_.shadersNamed, quad_.shadersListed,
+                    static_cast<double>(q.shadows) / n,
                     quad_.maskMiss.empty() ? "none" : quad_.maskMiss.c_str());
             }
             char s[160];

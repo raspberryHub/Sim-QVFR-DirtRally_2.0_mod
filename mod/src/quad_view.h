@@ -42,7 +42,7 @@ public:
     void frame_end();  // xrEndFrame, before record() and atlas(): the frame is let go at the next one's first bind
 
     struct Stats {
-        std::uint64_t frames = 0, composed = 0, redraws = 0, skipped = 0, captures = 0, masked = 0;
+        std::uint64_t frames = 0, composed = 0, redraws = 0, skipped = 0, captures = 0, masked = 0, shadows = 0;
         double redrawMs = 0;
     };
     Stats take_stats();
@@ -53,11 +53,14 @@ public:
         y = b.h > 0 ? focusH_ / b.h : 0;
     }
     const std::string& last_miss() const { return miss_; }
+    // After each of the game's dispatches: its shadow mask pass is run again for the focus view.
+    void dispatched(ID3D11DeviceContext* c);
     std::string error;
     // Pixel shaders met: all, those with a checksum (none: the core was not asked to name them), those of the list; and
     // why the last wide mask was not made.
     unsigned shadersMet = 0, shadersNamed = 0, shadersListed = 0;
     std::string maskMiss;
+    bool ownShadows = true;  // the shadow mask computed for the focus view, not brought up from the eye's
     bool fineMasks = true;  // the shadow and occlusion masks at the focus view's own resolution
 
 private:
@@ -81,12 +84,14 @@ private:
     };                                       // with the screen position (mask_readers.h)
     struct Mask {
         Target wide;  // laid out as the scene target: the focus view's mask in the room
+        Ptr<ID3D11UnorderedAccessView> store;
         DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
         ID3D11Resource* from = nullptr;  // the game's mask it was made of for this eye; compared, never used
     };
 
     bool attach(ID3D11Device* device);
-    bool make(Target& t, std::uint32_t w, std::uint32_t h, DXGI_FORMAT texture, DXGI_FORMAT view);
+    bool make(Target& t, std::uint32_t w, std::uint32_t h, DXGI_FORMAT texture, DXGI_FORMAT view, UINT bind = 0);
+    bool wide_mask(Mask& m, DXGI_FORMAT format);
     void begin_eye(ID3D11DeviceContext* c);
     void capture(ID3D11DeviceContext* c, ID3D11ShaderResourceView* scene);
     void redraw(ID3D11DeviceContext* c, const SqvfrDrawCall& d);
@@ -110,6 +115,9 @@ private:
     Ptr<ID3D11SamplerState> linear_;
     Ptr<ID3D11RasterizerState> plain_;
     Ptr<ID3D11Buffer> pixelRemap_, constants_;
+    Ptr<ID3D11ComputeShader> cameraCs_;
+    Ptr<ID3D11Buffer> cameraOut_, camera_, screen_, move_;  // the focus view's inverse projection for the shadow pass
+    Ptr<ID3D11UnorderedAccessView> cameraStore_;
     Target focusHdr_[2], eyeHdr_[2], focusFinal_;
     Target atlas_;
 

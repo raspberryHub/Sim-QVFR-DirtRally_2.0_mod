@@ -108,6 +108,22 @@ float4 Mask(float4 p : SV_Position) : SV_Target {
 }
 )";
 
+// The game's inverse projection (rows 4 to 7 of its camera buffer, clip x and y in the first two), taking the clip
+// position on the wide mask instead of the eye's: x eye = move.x * x wide + move.z, y the same with .y and .w.
+const char kCamera[] = R"(
+cbuffer Camera : register(b0) { float4 rows[8]; };
+cbuffer Move : register(b1) { float4 move; };
+RWByteAddressBuffer o : register(u0);
+[numthreads(1, 1, 1)] void Main() {
+    for (uint i = 0; i < 4; ++i)
+        o.Store4(16 * i, asuint(rows[i]));
+    o.Store4(64, asuint(rows[4] * move.x));
+    o.Store4(80, asuint(rows[5] * move.y));
+    o.Store4(96, asuint(rows[6]));
+    o.Store4(112, asuint(rows[7] + rows[4] * move.z + rows[5] * move.w));
+}
+)";
+
 double now_ms() {
     LARGE_INTEGER t, f;
     QueryPerformanceCounter(&t);
@@ -157,9 +173,9 @@ void QuadView::gaze(int view, float x, float y) {
     gaze_[view][1] = y;
 }
 
-bool QuadView::make(Target& t, std::uint32_t w, std::uint32_t h, DXGI_FORMAT texture, DXGI_FORMAT view) {
+bool QuadView::make(Target& t, std::uint32_t w, std::uint32_t h, DXGI_FORMAT texture, DXGI_FORMAT view, UINT bind) {
     const D3D11_TEXTURE2D_DESC d = {w, h, 1, 1, texture, {1, 0}, D3D11_USAGE_DEFAULT,
-                                    D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, 0, 0};
+                                    D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET | bind, 0, 0};
     const CD3D11_RENDER_TARGET_VIEW_DESC r(D3D11_RTV_DIMENSION_TEXTURE2D, view);
     const CD3D11_SHADER_RESOURCE_VIEW_DESC s(D3D11_SRV_DIMENSION_TEXTURE2D, view, 0, 1);
     return SUCCEEDED(device_->CreateTexture2D(&d, nullptr, &t.texture)) &&
@@ -187,6 +203,16 @@ bool QuadView::attach(ID3D11Device* device) {
         return false;
     const CD3D11_BUFFER_DESC remap(sizeof(sqvfr::MultiViewPixelRemap), D3D11_BIND_CONSTANT_BUFFER);
     const CD3D11_BUFFER_DESC constants(48, D3D11_BIND_CONSTANT_BUFFER);
+    Ptr<ID3DBlob> camera, errors;
+    if (FAILED(D3DCompile(kCamera, sizeof kCamera - 1, nullptr, nullptr, nullptr, "Main", "cs_5_0", 0, 0, &camera, &errors))) {
+        error = errors ? static_cast<const char*>(errors->GetBufferPointer()) : "the camera shader";
+        return false;
+    }
+    const CD3D11_BUFFER_DESC cameraOut(128, D3D11_BIND_UNORDERED_ACCESS, D3D11_USAGE_DEFAULT, 0,
+                                       D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS);
+    const CD3D11_BUFFER_DESC block(128, D3D11_BIND_CONSTANT_BUFFER), move(16, D3D11_BIND_CONSTANT_BUFFER);
+    CD3D11_UNORDERED_ACCESS_VIEW_DESC store(D3D11_UAV_DIMENSION_BUFFER, DXGI_FORMAT_R32_TYPELESS, 0, 32);
+    store.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
     CD3D11_SAMPLER_DESC smp(D3D11_DEFAULT);
     CD3D11_RASTERIZER_DESC raster(D3D11_DEFAULT);
     raster.CullMode = D3D11_CULL_NONE;
@@ -197,7 +223,13 @@ bool QuadView::attach(ID3D11Device* device) {
               SUCCEEDED(device->CreatePixelShader(mask->GetBufferPointer(), mask->GetBufferSize(), nullptr, &maskPs_)) &&
               SUCCEEDED(device->CreateBuffer(&remap, nullptr, &pixelRemap_)) &&
               SUCCEEDED(device->CreateBuffer(&constants, nullptr, &constants_)) &&
-              SUCCEEDED(device->CreateSamplerState(&smp, &linear_)) && SUCCEEDED(device->CreateRasterizerState(&raster, &plain_));
+              SUCCEEDED(device->CreateSamplerState(&smp, &linear_)) && SUCCEEDED(device->CreateRasterizerState(&raster, &plain_)) &&
+              SUCCEEDED(device->CreateComputeShader(camera->GetBufferPointer(), camera->GetBufferSize(), nullptr, &cameraCs_)) &&
+              SUCCEEDED(device->CreateBuffer(&cameraOut, nullptr, &cameraOut_)) &&
+              SUCCEEDED(device->CreateBuffer(&block, nullptr, &camera_)) &&
+              SUCCEEDED(device->CreateBuffer(&block, nullptr, &screen_)) &&
+              SUCCEEDED(device->CreateBuffer(&move, nullptr, &move_)) &&
+              SUCCEEDED(device->CreateUnorderedAccessView(cameraOut_.Get(), &store, &cameraStore_));
     // The eye's kept part is as large as the whole eye at most (a large box, set live).
     for (int i = 0; i < 2 && ok; ++i)
         ok = make(focusHdr_[i], focusW_, focusH_, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT) &&
@@ -230,6 +262,12 @@ void QuadView::detach() {
     plain_.Reset();
     pixelRemap_.Reset();
     constants_.Reset();
+    cameraCs_.Reset();
+    cameraOut_.Reset();
+    camera_.Reset();
+    screen_.Reset();
+    move_.Reset();
+    cameraStore_.Reset();
     for (Target* t : {&focusHdr_[0], &focusHdr_[1], &eyeHdr_[0], &eyeHdr_[1], &focusFinal_, &atlas_})
         *t = Target();
     rasters_.clear();
@@ -343,6 +381,108 @@ const QuadView::PixelShader& QuadView::pixel_shader(ID3D11PixelShader* shader) {
     return p;
 }
 
+bool QuadView::wide_mask(Mask& m, DXGI_FORMAT format) {
+    if (m.format == format)
+        return true;
+    m = Mask();
+    if (!make(m.wide, eyeW_ + focusW_, std::max(eyeH_, focusH_), format, format, D3D11_BIND_UNORDERED_ACCESS) ||
+        FAILED(device_->CreateUnorderedAccessView(m.wide.texture.Get(), nullptr, &m.store))) {
+        m = Mask();
+        maskMiss = "no wide mask texture";
+        return false;
+    }
+    m.format = format;
+    return true;
+}
+
+// The game's shadow mask pass, known by what it reads and writes: from the multisampled depth and the cascades to one
+// R8 value a pixel. It works from the pixel's place, the depth there and the inverse projection alone, so the same
+// shader over the room, with the inverse projection moved to match, gives the focus view's shadows at its own resolution.
+void QuadView::dispatched(ID3D11DeviceContext* c) {
+    if (!on_ || !fineMasks || !ownShadows || eye_ > 1 || !eyes_[eye_].started || eyes_[eye_].captured)
+        return;
+    Ptr<ID3D11ShaderResourceView> in[3];
+    c->CSGetShaderResources(0, 1, &in[0]);
+    if (!in[0])
+        return;
+    D3D11_SHADER_RESOURCE_VIEW_DESC v;
+    in[0]->GetDesc(&v);
+    if (v.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2DMS || v.Format != DXGI_FORMAT_R24_UNORM_X8_TYPELESS)
+        return;
+    Ptr<ID3D11UnorderedAccessView> out;
+    c->CSGetUnorderedAccessViews(0, 1, &out);
+    c->CSGetShaderResources(1, 1, &in[1]);
+    c->CSGetShaderResources(2, 1, &in[2]);
+    if (!out || !in[1])
+        return;
+    D3D11_UNORDERED_ACCESS_VIEW_DESC u;
+    out->GetDesc(&u);
+    in[1]->GetDesc(&v);
+    if (u.Format != DXGI_FORMAT_R8_UNORM || u.ViewDimension != D3D11_UAV_DIMENSION_TEXTURE2D ||
+        v.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2DARRAY || v.Format != DXGI_FORMAT_R32_FLOAT)
+        return;
+    Ptr<ID3D11Resource> depth, game;
+    in[0]->GetResource(&depth);
+    out->GetResource(&game);
+    Ptr<ID3D11Texture2D> t;
+    D3D11_TEXTURE2D_DESC td = {};
+    if (SUCCEEDED(game.As(&t)))
+        t->GetDesc(&td);
+    SqvfrTextureWidened w;
+    Ptr<ID3D11Buffer> screen, camera, cascades;
+    c->CSGetConstantBuffers(0, 1, &screen);
+    c->CSGetConstantBuffers(3, 1, &camera);
+    c->CSGetConstantBuffers(5, 1, &cascades);
+    if (td.Width != eyeW_ || td.Height != eyeH_ || !sqvfr::texture_widened(host_, depth.Get(), w) || !screen || !camera || !cascades)
+        return;
+    Mask& m = masks_[0];
+    if (!wide_mask(m, DXGI_FORMAT_R8_UNORM))
+        return;
+    const Bypass own(host_);
+    Ptr<ID3D11ComputeShader> shader;
+    c->CSGetShader(&shader, nullptr, nullptr);
+    Ptr<ID3D11Buffer> second;
+    c->CSGetConstantBuffers(1, 1, &second);
+
+    const RectF& b = eyes_[eye_].box;
+    const float wide = static_cast<float>(eyeW_ + focusW_), high = static_cast<float>(std::max(eyeH_, focusH_));
+    const float ew = static_cast<float>(eyeW_), eh = static_cast<float>(eyeH_);
+    const float move[4] = {wide * b.w / (roomRect_.w * ew), high * b.h / (roomRect_.h * eh),
+                           2 * (b.x + (wide / 2 - roomRect_.x) / roomRect_.w * b.w) / ew - 1,
+                           1 - 2 * (b.y + (high / 2 - roomRect_.y) / roomRect_.h * b.h) / eh};
+    c->UpdateSubresource(move_.Get(), 0, nullptr, move, 0, 0);
+    // The pass's own globals: nothing but one over the size of the picture, the last two values.
+    float size[32] = {};
+    size[30] = 1 / wide;
+    size[31] = 1 / high;
+    c->UpdateSubresource(screen_.Get(), 0, nullptr, size, 0, 0);
+    ID3D11Buffer* const from[2] = {camera.Get(), move_.Get()};
+    c->CSSetShader(cameraCs_.Get(), nullptr, 0);
+    c->CSSetConstantBuffers(0, 2, from);
+    c->CSSetUnorderedAccessViews(0, 1, cameraStore_.GetAddressOf(), nullptr);
+    c->Dispatch(1, 1, 1);
+    ID3D11UnorderedAccessView* const noStore = nullptr;
+    c->CSSetUnorderedAccessViews(0, 1, &noStore, nullptr);
+    c->CopyResource(camera_.Get(), cameraOut_.Get());
+
+    // No edge mask (t2): the game's holds nothing, and none reads as nothing.
+    ID3D11ShaderResourceView* const none = nullptr;
+    ID3D11Buffer* const globals[2] = {screen_.Get(), second.Get()};
+    c->CSSetShader(shader.Get(), nullptr, 0);
+    c->CSSetConstantBuffers(0, 2, globals);
+    c->CSSetConstantBuffers(3, 1, camera_.GetAddressOf());
+    c->CSSetShaderResources(2, 1, &none);
+    c->CSSetUnorderedAccessViews(0, 1, m.store.GetAddressOf(), nullptr);
+    c->Dispatch((eyeW_ + focusW_ + 7) / 8, (focusH_ + 7) / 8, 1);
+
+    c->CSSetConstantBuffers(0, 1, screen.GetAddressOf());
+    c->CSSetConstantBuffers(3, 1, camera.GetAddressOf());
+    c->CSSetShaderResources(2, 1, in[2].GetAddressOf());
+    c->CSSetUnorderedAccessViews(0, 1, out.GetAddressOf(), nullptr);
+    m.from = game.Get();
+    ++stats_.shadows;
+}
+
 // The wide mask of kind `kind` made from what the game has bound, once an eye. False: not a mask as known.
 bool QuadView::mask(ID3D11DeviceContext* c, int kind, ID3D11ShaderResourceView* game) {
     Mask& m = masks_[kind];
@@ -370,14 +510,8 @@ bool QuadView::mask(ID3D11DeviceContext* c, int kind, ID3D11ShaderResourceView* 
         maskMiss = b;
         return false;
     }
-    if (m.format != v.Format) {
-        m.wide = Target();
-        m.format = make(m.wide, eyeW_ + focusW_, std::max(eyeH_, focusH_), v.Format, v.Format) ? v.Format : DXGI_FORMAT_UNKNOWN;
-        if (m.format == DXGI_FORMAT_UNKNOWN) {
-            maskMiss = "no wide mask texture";
-            return false;
-        }
-    }
+    if (!wide_mask(m, v.Format))
+        return false;
     if (depthOf_ != depth_) {
         depthView_.Reset();
         depthOf_.Reset();

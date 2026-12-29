@@ -2,7 +2,7 @@
 
 Community-Mod für [Sim-QVFR](https://github.com/Williem3/Sim-QVFR). Ziel: Quad-View mit Eye-Tracking und View-Crop.
 
-**Stand: 0.6.2, erster Quad-View (experimentell).** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
+**Stand: 0.7.0, erster Quad-View (experimentell).** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
 
 ## Modus
 
@@ -19,7 +19,7 @@ Crop, Randauflösung und Fokusdichte vor dem Spielstart einstellen.
 
 ### Grenzen des Fokusbereichs
 
-- Sonnen- und Umgebungsschatten werden aus dem Randbild auf den Fokusbereich hochgerechnet: saubere Kanten an Gegenständen, aber nicht mehr Details im Schatten selbst. Spiegelungen haben die Auflösung des Randbilds.
+- Sonnenschatten berechnet das Spiel dort in der Auflösung des Fokusbereichs. Umgebungsschatten werden aus dem Randbild hochgerechnet: saubere Kanten an Gegenständen, aber nicht mehr Details im Schatten selbst. Spiegelungen haben die Auflösung des Randbilds.
 - Belichtung, Farben und Leuchten werden aus dem fertigen Augenbild übernommen, nicht neu berechnet.
 - Einblendungen im Bild bleiben so scharf wie das Randbild.
 - Jeder Zeichenaufruf der Szene läuft doppelt. Das kostet CPU-Zeit.

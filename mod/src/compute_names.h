@@ -23,6 +23,9 @@ public:
 
     // Before the game makes its device. Returns what was done, for the log.
     static std::string install(const std::wstring& folder) {
+        // Once: a second look would make a device the core has hooked by then and keeps in its list after it is gone.
+        if (original)
+            return "already on";
         dir = folder;
         Microsoft::WRL::ComPtr<ID3D11Device> d;
         if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d, nullptr, nullptr)))
@@ -34,8 +37,6 @@ public:
         GetModuleHandleExW(kFrom | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(entry), &owner);
         if (!owner || owner != runtime)
             return "the device's table is not d3d11.dll's";
-        if (*entry == reinterpret_cast<void*>(&create))
-            return "already on";
         // Copies of the table keep the address, so this DLL has to stay.
         if (!GetModuleHandleExW(kFrom | GET_MODULE_HANDLE_EX_FLAG_PIN, reinterpret_cast<LPCWSTR>(&create), &self))
             return "this DLL can't be kept loaded";
