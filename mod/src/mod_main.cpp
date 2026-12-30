@@ -1,9 +1,10 @@
 // DiRT Rally 2.0 for Sim-QVFR (SPDX-License-Identifier: MIT). Built on the Sim-QVFR mod SDK.
 //
-// Version 0.5: Quad View and the view crop. The core narrows the view and offers the game a smaller image for each eye.
+// Quad View and the view crop. The core narrows the view and offers the game a smaller image for each eye.
 // With Quad View the game's multisampled targets are made wider (room.h), every draw into them is repeated there zoomed
 // to the focus box, and the core composes the four views (quad_view.h).
-// Beside it the analysis: the mod watches the game's D3D11 calls through the core's hooks and writes single frames to
+// Beside it the analysis, off unless the player turns it on: the mod watches the game's D3D11 calls through the core's
+// hooks and writes single frames to
 // dr2-census-<start>.txt beside the session log.
 // It works at the D3D11 level only: no code or memory of the game is read or changed.
 #include <windows.h>
@@ -69,7 +70,7 @@ public:
     static Dr2Mod* self;  // the observers are plain functions
 
     explicit Dr2Mod(const SqvfrHost* host) : host_(host), room_(host), quad_(host) {
-        on_ = sqvfr::setting_on(host, "census", true);
+        on_ = sqvfr::setting_on(host, "census", false);
         quad_.fineMasks = sqvfr::setting_on(host, "fine_shadows", true);
         dump_ = sqvfr::setting_on(host, "dump_shaders", false);
         mode_ = dr2::parse_mode(sqvfr::setting_choice(host, "mode", "quad"));
@@ -93,7 +94,7 @@ public:
 
     void instance_created(const wchar_t* ini, const wchar_t*) override {
         const std::string sha = exe_sha256();
-        log("dr2: 0.9.4, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
+        log("dr2: 0.9.5, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
             sha == kKnownExe ? "known build" : "unknown build");
         status.set("state", "Gestartet, wartet auf das Spielbild");
         if (!hooks())
@@ -228,6 +229,8 @@ public:
 
     // OpenComposite makes a first session on a device of its own, then one on the game's.
     void d3d11_session(void* device) override {
+        if (!hooks() && device)  // the core does the rest of these modes: nothing here to watch or to time
+            status.set("state", (std::string(mode_name()) + ": aktiv").c_str());
         if (!hooks() || hooked_ || !device)
             return;
         auto* d = static_cast<ID3D11Device*>(device);
@@ -319,7 +322,7 @@ public:
         hooked_ = host_->d3d11_hooks_install(c.Get(), wanted, &o) != 0;
         log("dr2: D3D11 hooks %s", hooked_ ? "on" : "unavailable: no analysis and no timings");
         if (!hooked_)
-            status.set("state", "Analyse nicht moeglich: D3D11-Hooks fehlen (siehe Log)");
+            status.set("state", quad() ? "Quad-View nicht moeglich: D3D11-Hooks fehlen (siehe Log)" : "Analyse nicht moeglich: D3D11-Hooks fehlen (siehe Log)");
     }
 
     void frame_end() override {
@@ -426,7 +429,10 @@ public:
                     quad_.maskMiss.empty() ? "none" : quad_.maskMiss.c_str());
             }
             char s[160];
-            std::snprintf(s, sizeof s, "%s: %.0f fps, %d Bilder aufgezeichnet", mode_name(), fps, captures);
+            if (on_)
+                std::snprintf(s, sizeof s, "%s: %.0f fps, %d Bilder aufgezeichnet", mode_name(), fps, captures);
+            else
+                std::snprintf(s, sizeof s, "%s: %.0f fps", mode_name(), fps);
             status.set("state", s);
         }
     }
@@ -522,7 +528,7 @@ private:
     float fov_[8] = {};         // the thread of xrLocateViews
     std::int32_t eye_[8] = {};  // the thread of xrEndFrame
     int fovLogs_ = 0, eyeLogs_ = 0;
-    bool on_ = true, dump_ = false, shaders_ = false;
+    bool on_ = false, dump_ = false, shaders_ = false;
     std::atomic<bool> hooked_{false};
     std::mutex mutex_;  // the observers (the drawing thread) and frame_end (the thread of xrEndFrame)
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;

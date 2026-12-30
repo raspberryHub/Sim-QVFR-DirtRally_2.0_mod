@@ -24,6 +24,7 @@ void test_quad_view();  // quad_tests.cpp
 
 static SqvfrD3D11Observers obs = {};
 static bool quadMode = false;
+static bool plain = false;  // View-Crop with the analysis at its default, off
 static int installs = 0, uninstalls = 0, bypass = 0;
 static std::string logText;
 static wchar_t dir[MAX_PATH];
@@ -136,7 +137,7 @@ static SqvfrHost make_host() {
             strcpy_s(out, size, "crop");
             return 4;
         }
-        if (std::strcmp(key, "census_every") != 0)
+        if (plain || (std::strcmp(key, "census") != 0 && std::strcmp(key, "census_every") != 0))
             return -1;
         strcpy_s(out, size, "1");
         return 1;
@@ -250,8 +251,9 @@ int main(int argc, char** argv) {
     if (argc < 2)
         return 2;
     quadMode = argc > 2 && std::strcmp(argv[2], "quad") == 0;
+    plain = argc > 2 && std::strcmp(argv[2], "plain") == 0;
     GetTempPathW(MAX_PATH, dir);
-    wcscat_s(dir, L"dr2-tests");
+    wcscat_s(dir, quadMode ? L"dr2-tests-quad" : plain ? L"dr2-tests-plain" : L"dr2-tests");  // they run side by side
     CreateDirectoryW(dir, nullptr);
     const std::wstring pattern = std::wstring(dir) + L"\\dr2-census-*.txt";
     WIN32_FIND_DATAW f;
@@ -271,6 +273,23 @@ int main(int argc, char** argv) {
     wrong.gameId = "lmu";
     CHECK(entry(&wrong) == nullptr);
     static SqvfrHost host = make_host();
+    if (plain) {  // nothing hooked, nothing recorded
+        const SqvfrMod* p = entry(&host);
+        CHECK(p && p->observes_d3d11(p->self) == 0);
+        if (!p)
+            return 1;
+        p->instance_created(p->self, L"", L"views4");
+        Scene s;
+        CHECK(s.make());
+        p->d3d11_session(p->self, s.d.Get());
+        p->frame_end(p->self);
+        p->session_destroyed(p->self);
+        CHECK(installs == 0 && uninstalls == 0);
+        h = FindFirstFileW(pattern.c_str(), &f);
+        CHECK(h == INVALID_HANDLE_VALUE);
+        std::printf(failures ? "%d tests failed\n" : "all tests passed\n", failures);
+        return failures ? 1 : 0;
+    }
     test_room_resolve(&host);
     test_quad_view();
     const SqvfrMod* m = entry(&host);

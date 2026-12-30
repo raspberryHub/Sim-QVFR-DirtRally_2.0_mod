@@ -1,8 +1,16 @@
 # DiRT Rally 2.0 für Sim-QVFR
 
-Community-Mod für [Sim-QVFR](https://github.com/Williem3/Sim-QVFR). Ziel: Quad-View mit Eye-Tracking und View-Crop.
+Inoffizielle Community-Mod für [Sim-QVFR](https://github.com/Williem3/Sim-QVFR): Quad-View mit Eye-Tracking und View-Crop für DiRT Rally 2.0 in VR.
 
-**Stand: 0.9.4, erster Quad-View (experimentell).** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
+**Stand: 0.9.5, experimentell.** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
+
+## Installation
+
+1. Unter [Releases](https://github.com/raspberryHub/Sim-QVFR-DirtRally_2.0_mod/releases) die Datei `sqvfr-mod-dirtrally2-<Version>.zip` herunterladen, nicht entpacken.
+2. Das Zip auf das Fenster des Sim-QVFR-Launchers ziehen und die Mod dort freigeben.
+3. Crop, Randauflösung und Fokusdichte einstellen, dann das Spiel über den Launcher starten.
+
+Neue Versionen findet der Launcher unter **Settings › Mods** (Check for Updates). Die Mod ist nicht signiert, deshalb braucht jede neue Version eine neue Freigabe. Fehler lassen sich im Launcher über **Get help › Report an issue…** melden.
 
 ## Modus
 
@@ -44,9 +52,11 @@ Unter **Picture › Foveation** oder im Headset-Menü, wirkt sofort. Mit runden 
 
 Ein- und ausschalten mit der Overlay-Taste aus dem Launcher (**Headset › Hotkeys**, Standard Strg+Alt+P). Die Größe des Fokusbereichs wirkt im Modus „Quad-View“ sofort, die Auflösungen ab dem nächsten Spielstart.
 
-## Serienaufnahme zur Fehlersuche
+## Fehlersuche
 
-Im Modus „Quad-View“ mit Strg+Alt+B: sechs Bilder des linken Auges in Folge, samt den Zwischenstufen, nach `games/dr2/logs/captures/burst-…` im Sim-QVFR-Ordner (etwa 250 MB). Ein Ton beim Start, ein zweiter, wenn alles geschrieben ist. Das Spiel steht dabei kurz.
+**Analyse:** In den Einstellungen der Mod, standardmäßig aus. Eingeschaltet protokolliert sie alle paar Sekunden, wie das Spiel ein Bild aufbaut. Am Bild ändert sie nichts.
+
+**Serienaufnahme:** Im Modus „Quad-View“ mit Strg+Alt+B: sechs Bilder des linken Auges in Folge, samt den Zwischenstufen, nach `games/dr2/logs/captures/burst-…` im Sim-QVFR-Ordner (etwa 250 MB). Ein Ton beim Start, ein zweiter, wenn alles geschrieben ist. Das Spiel steht dabei kurz.
 
 ## Bauen
 
@@ -56,16 +66,22 @@ Benötigt Visual Studio 2022 (C++) und CMake. Das SDK liegt unter `sdk/`.
 cmake -S mod -B build -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release
-cmake --build build --config Release --target sqvfr_mod_zip_dr2
+cmake --build build --config Release --target release
 ```
+
+Der letzte Befehl legt das fertige Zip in `releases/` ab. Die Tests laufen ohne das Spiel.
 
 ## Entwicklermodus
 
-In `sim-qvfr.ini` stehen unter `[mods]` `developer_mode=1` und `developer_folder=<Projekt>\build\mods\Release`. Neue Builds laden damit ohne Freigabe. Zum Abschalten `developer_mode=0` setzen. Die Datei vor der Änderung liegt in `backup/`.
+In `sim-qvfr.ini` stehen unter `[mods]` `developer_mode=1` und `developer_folder=<Projektordner>\build\mods\Release`. Neue Builds laden damit ohne Freigabe. Zum Abschalten `developer_mode=0` setzen. Die Datei vorher sichern.
 
 ## Hinweise
 
 - Die Mod arbeitet nur auf D3D11-Ebene und ändert weder Code noch Speicher des Spiels.
 - Online-Nutzung geschieht auf eigenes Risiko.
-- Der Link unter `source` in `mod.json` ist ein Platzhalter und muss vor einer Weitergabe ersetzt werden.
-- Aufgezeichnete Shader und Analysedateien gehören nicht in ein öffentliches Repository.
+- Aufgezeichnete Shader und Bilder stammen aus dem Spiel und gehören nicht in dieses Repository oder in Fehlermeldungen.
+- Kein Produkt von Codemasters oder EA und nicht mit ihnen verbunden.
+
+## Lizenz
+
+[MIT](LICENSE). Das SDK unter `sdk/` steht unter seiner [eigenen MIT-Lizenz](sdk/sqvfr-sdk-2.0.6/LICENSE), die OpenXR-Header darin unter den [Lizenzen von Khronos](sdk/sqvfr-sdk-2.0.6/licenses/).

@@ -1,0 +1,16 @@
+# cmake -DZIP=<SDK-Zip> -DOUT=<Ordner> -DWORK=<Arbeitsordner> -P release.cmake: dasselbe Zip mit SHA256.txt in OUT.
+file(REMOVE_RECURSE "${WORK}")
+file(MAKE_DIRECTORY "${WORK}" "${OUT}")
+file(ARCHIVE_EXTRACT INPUT "${ZIP}" DESTINATION "${WORK}")
+file(GLOB files RELATIVE "${WORK}" "${WORK}/*")
+set(sums "")
+foreach(file IN LISTS files)
+  file(SHA256 "${WORK}/${file}" sum)
+  string(APPEND sums "${sum}  ${file}\n")
+endforeach()
+file(WRITE "${WORK}/SHA256.txt" "${sums}")
+get_filename_component(name "${ZIP}" NAME)
+file(REMOVE "${OUT}/${name}")
+execute_process(COMMAND ${CMAKE_COMMAND} -E tar cf "${OUT}/${name}" --format=zip ${files} SHA256.txt
+  WORKING_DIRECTORY "${WORK}" COMMAND_ERROR_IS_FATAL ANY)
+message(STATUS "${OUT}/${name}")

@@ -1,5 +1,7 @@
 # Build-Ergebnisse
 /build/
+# Fertige Zips, werden als GitHub-Release veroeffentlicht
+/releases/
 # Sicherung persönlicher Sim-QVFR-Einstellungen
 /backup/
 # Debug-Symbole des SDK (gross, zum Bauen nicht noetig)
