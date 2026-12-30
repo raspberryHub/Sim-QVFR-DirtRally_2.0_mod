@@ -93,7 +93,7 @@ public:
 
     void instance_created(const wchar_t* ini, const wchar_t*) override {
         const std::string sha = exe_sha256();
-        log("dr2: 0.9.3, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
+        log("dr2: 0.9.4, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
             sha == kKnownExe ? "known build" : "unknown build");
         status.set("state", "Gestartet, wartet auf das Spielbild");
         if (!hooks())
@@ -161,6 +161,15 @@ public:
     void qvfr_set_live(double x, double y, double, bool) override {
         std::lock_guard<std::mutex> lock(mutex_);
         quad_.box(x, y);
+    }
+    void qvfr_set_focus_mask(bool on, const SqvfrFocusArea& area, int32_t margin) override {
+        log("dr2: focus mask %s, %d points, corners %.0f%%, margin %d", on ? "on" : "off", area.points, 100.0 * area.radius, margin);
+        std::lock_guard<std::mutex> lock(mutex_);
+        quad_.shape(on, area, margin);
+    }
+    void qvfr_set_focus_visible(const float (&visible)[4]) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        quad_.shape_visible(visible);
     }
     bool qvfr_take_frame(SqvfrViews4Frame& f) override { return qvfr_latest_frame(f); }
     bool qvfr_latest_frame(SqvfrViews4Frame& f) override {
@@ -375,7 +384,7 @@ public:
             if (quad()) {
                 dr2::QuadView::Stats q;
                 std::string miss, error;
-                double sharpX = 0, sharpY = 0;
+                double sharpX = 0, sharpY = 0, saved = 0;
                 dr2::GazeDepth::Layer world, car;
                 unsigned looks = 0, onCar = 0, refused = 0;
                 std::string lookError;
@@ -385,6 +394,7 @@ public:
                     miss = quad_.last_miss();
                     error = quad_.error;
                     quad_.sharpness(sharpX, sharpY);
+                    saved = quad_.shape_saved();
                     dr2::GazeDepth& look = quad_.look();
                     world = look.world;
                     car = look.car;
@@ -402,6 +412,7 @@ public:
                     static_cast<double>(q.captures) / n, 100 * sharpX * layout_.outer, 100 * sharpY * layout_.outer,
                     miss.empty() ? "none" : miss.c_str(), error.empty() ? "" : "; off: ",
                     error.c_str());
+                log("dr2: focus mask: %.1f%% of the focus view left out, drawn %.2f times a frame", 100 * saved, static_cast<double>(q.covers) / n);
                 log("dr2: gaze depth: %.2f m; %u looks, %u on the car's inside, %u refused; world %.2f m (near %.3f, camera %s, scale %.3f), "
                     "car %.2f m (near %.3f, camera %s, scale %.3f)%s%s",
                     quad_.fixation_metres(), looks, onCar, refused, world.metres, -world.b, world.known > 0 ? "read" : "assumed",

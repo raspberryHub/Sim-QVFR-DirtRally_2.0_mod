@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <vector>
 
 #include "mask_readers.h"
 #include "mod_multi_view.hpp"
@@ -25,6 +26,10 @@ float4 VS(uint id : SV_VertexID) : SV_Position {
     float2 uv = float2((id << 1) & 2, id & 2);
     return float4(uv * float2(2, -2) + float2(-1, 1), 0.5, 1);
 }
+
+// The part of the focus view outside its shape, at the nearest depth.
+Buffer<float2> points : register(t0);
+float4 Cover(uint id : SV_VertexID) : SV_Position { return float4(points[id], 0, 1); }
 
 // The samples averaged so that one very bright one doesn't undo the edge smoothing.
 Texture2DMS<float4> scene : register(t0);
@@ -137,6 +142,71 @@ void QuadView::gaze(int view, float x, float y) {
     gaze_[view][1] = y;
 }
 
+void QuadView::shape(bool on, const SqvfrFocusArea& area, int margin) {
+    if (on == areaOn_ && margin == areaMargin_ && std::memcmp(&area, &area_, sizeof area) == 0)
+        return;
+    areaOn_ = on;
+    area_ = area;
+    areaMargin_ = margin;
+    cover_[0] = cover_[1] = Cover();
+}
+
+void QuadView::shape_visible(const float (&visible)[4]) {
+    if (std::memcmp(visible, visible_, sizeof visible_) == 0)
+        return;
+    std::memcpy(visible_, visible, sizeof visible_);
+    cover_[0] = cover_[1] = Cover();
+}
+
+// The core takes the focus view's pixels for square, the compositor rounds the corners in tangents: asked for a view of
+// the box's true proportions, no finer than ours either way, so that the margin is never narrower than asked.
+void QuadView::make_cover(int view, float aspect) {
+    Cover& v = cover_[view];
+    if (v.aspect > 0 && std::fabs(aspect / v.aspect - 1) < 0.002f)
+        return;
+    v = Cover();
+    v.aspect = aspect;
+    if (!areaOn_)
+        return;
+    SqvfrFocusArea area = area_;
+    std::memcpy(area.visible, visible_, sizeof visible_);
+    const float w = std::min(static_cast<float>(focusW_), static_cast<float>(focusH_) * aspect);
+    std::vector<float> points;
+    const UINT n = sqvfr::focus_mask_mesh(host_, area, areaMargin_, static_cast<UINT>(std::max(w, 1.0f)),
+                                          static_cast<UINT>(std::max(w / aspect, 1.0f)), points, &v.saved);
+    if (!n)
+        return;
+    const CD3D11_BUFFER_DESC d(n * 8, D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_IMMUTABLE);
+    const D3D11_SUBRESOURCE_DATA data = {points.data(), 0, 0};
+    Ptr<ID3D11Buffer> b;
+    if (FAILED(device_->CreateBuffer(&d, &data, &b)))
+        return;
+    const CD3D11_SHADER_RESOURCE_VIEW_DESC s(b.Get(), DXGI_FORMAT_R32G32_FLOAT, 0, n);
+    if (SUCCEEDED(device_->CreateShaderResourceView(b.Get(), &s, &v.points)))
+        v.count = n;
+}
+
+// Before the first draw after a depth clear: the world and the car's inside each get their own.
+void QuadView::cover(ID3D11DeviceContext* c) {
+    const Ptr<ID3D11DepthStencilView> depth = cleared_;
+    cleared_.Reset();
+    clearedOf_.Reset();
+    const Cover& v = cover_[eyes_[eye_].view];
+    if (!v.count)
+        return;
+    const D3D11_VIEWPORT vp = {roomRect_.x, roomRect_.y, roomRect_.w, roomRect_.h, 0, 1};
+    own_->OMSetRenderTargets(0, nullptr, depth.Get());
+    own_->OMSetDepthStencilState(nearest_.Get(), 0);
+    own_->RSSetViewports(1, &vp);
+    own_->RSSetState(plain_.Get());
+    own_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    own_->VSSetShader(coverVs_.Get(), nullptr, 0);
+    own_->VSSetShaderResources(0, 1, v.points.GetAddressOf());
+    own_->Draw(v.count, 0);
+    run(c);
+    ++stats_.covers;
+}
+
 bool QuadView::make(Target& t, std::uint32_t w, std::uint32_t h, DXGI_FORMAT texture, DXGI_FORMAT view, UINT bind) {
     const D3D11_TEXTURE2D_DESC d = {w, h, 1, 1, texture, {1, 0}, D3D11_USAGE_DEFAULT,
                                     D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET | bind, 0, 0};
@@ -161,8 +231,9 @@ bool QuadView::attach(ID3D11Device* device) {
     }
     const Bypass own(host_);
     device_ = device;
-    Ptr<ID3DBlob> vs, resolve, mask;
+    Ptr<ID3DBlob> vs, resolve, mask, coverVs;
     if (!compile("VS", "vs_5_0", &vs, error) || !compile("Resolve", "ps_5_0", &resolve, error) ||
+        !compile("Cover", "vs_5_0", &coverVs, error) ||
         !compile("Mask", "ps_5_0", &mask, error))
         return false;
     const CD3D11_BUFFER_DESC remap(sizeof(sqvfr::MultiViewPixelRemap), D3D11_BIND_CONSTANT_BUFFER);
@@ -180,7 +251,11 @@ bool QuadView::attach(ID3D11Device* device) {
     CD3D11_SAMPLER_DESC smp(D3D11_DEFAULT);
     CD3D11_RASTERIZER_DESC raster(D3D11_DEFAULT);
     raster.CullMode = D3D11_CULL_NONE;
+    CD3D11_DEPTH_STENCIL_DESC nearest(D3D11_DEFAULT);
+    nearest.DepthFunc = D3D11_COMPARISON_ALWAYS;
     bool ok = SUCCEEDED(device->CreateDeferredContext(0, &own_)) &&
+              SUCCEEDED(device->CreateVertexShader(coverVs->GetBufferPointer(), coverVs->GetBufferSize(), nullptr, &coverVs_)) &&
+              SUCCEEDED(device->CreateDepthStencilState(&nearest, &nearest_)) &&
               SUCCEEDED(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &vs_)) &&
               SUCCEEDED(device->CreatePixelShader(resolve->GetBufferPointer(), resolve->GetBufferSize(), nullptr, &resolvePs_)) &&
               SUCCEEDED(device->CreatePixelShader(mask->GetBufferPointer(), mask->GetBufferSize(), nullptr, &maskPs_)) &&
@@ -222,6 +297,11 @@ void QuadView::detach() {
     on_ = false;
     own_.Reset();
     vs_.Reset();
+    coverVs_.Reset();
+    nearest_.Reset();
+    cover_[0] = cover_[1] = Cover();
+    cleared_.Reset();
+    clearedOf_.Reset();
     resolvePs_.Reset();
     tone_.detach();
     maskPs_.Reset();
@@ -303,6 +383,7 @@ void QuadView::begin_eye(ID3D11DeviceContext* c) {
     std::memcpy(record_.outerTan[e.view], edges, sizeof edges);
     focus_box(edges, static_cast<float>((edges[1] - edges[0]) * shareX_),
               static_cast<float>((edges[2] - edges[3]) * shareY_), gaze_[e.view][0], gaze_[e.view][1], box);
+    make_cover(e.view, (box[1] - box[0]) / (box[2] - box[3]));
     e.box = box_on_eye(edges, box, static_cast<float>(eyeW_), static_cast<float>(eyeH_));
     if (e.view == 0) {
         layer_ = 0;
@@ -505,11 +586,16 @@ void QuadView::look(ID3D11DeviceContext* c) {
 
 // The game clears the depth between the world and the car's inside: the world's is read before it goes.
 void QuadView::clearing(ID3D11DeviceContext* c, void* dsv, std::uint32_t flags) {
-    if (!looking() || cameraDue_ || !dsv || !(flags & D3D11_CLEAR_DEPTH))
+    if ((!on_ && !waiting_) || !dsv || !(flags & D3D11_CLEAR_DEPTH))
         return;
     Ptr<ID3D11Resource> r;
     static_cast<ID3D11View*>(dsv)->GetResource(&r);
-    if (r != sceneDepth_)
+    SqvfrTextureWidened w;
+    if (areaOn_ && sqvfr::texture_widened(host_, r.Get(), w)) {
+        cleared_ = static_cast<ID3D11DepthStencilView*>(dsv);
+        clearedOf_ = r;
+    }
+    if (!looking() || cameraDue_ || r != sceneDepth_)
         return;
     if (!looked_)
         look(c);
@@ -678,6 +764,8 @@ void QuadView::draw(ID3D11DeviceContext* c, const SqvfrDrawCall& d) {
             sceneDepth_ = depth_;
             look_.camera(c);
         }
+        if (clearedOf_ && clearedOf_ == depth_)
+            cover(c);
         redraw(c, d);
         stats_.redrawMs += now_ms() - t;
         return;

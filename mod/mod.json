@@ -3,7 +3,7 @@
   "name": "DiRT Rally 2.0",
   "description": "Quad-View und View-Crop fuer DiRT Rally 2.0 (experimentell, ueber OpenComposite)",
   "author": "raspberryHub",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "source": "https://example.com/local-only/dirtrally2-sqvfr",
   "license": "MIT",
   "dll": "sim-qvfr-dirtrally2.dll",
@@ -19,6 +19,6 @@
     "openvr": { "dll": "openvr_api.dll", "provide": "opencomposite" },
     "image": "separateViews",
     "accent": "#d9480f",
-    "features": { "fovCrop": true, "sharpening": true }
+    "features": { "fovCrop": true, "sharpening": true, "focusMask": true }
   }]
 }

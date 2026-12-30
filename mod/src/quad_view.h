@@ -28,6 +28,10 @@ public:
     void box(double shareX, double shareY);
     void eye_edges(int view, const float (&tangents)[4]);  // left, right, up, down
     void gaze(int view, float x, float y);
+    // The shape the compositor shows of the focus view, as the core hands it over: the rest isn't drawn.
+    void shape(bool on, const SqvfrFocusArea& area, int margin);
+    void shape_visible(const float (&visible)[4]);
+    double shape_saved() const { return cover_[0].count ? cover_[0].saved : 0; }  // the share of the focus view left out
 
     // The session's device; the textures are made when the game first draws into widened targets (OpenComposite's own
     // first session never does). When that fails, `error` says why and the eyes go out as the game drew them.
@@ -45,7 +49,7 @@ public:
     void frame_end();  // xrEndFrame, before record() and atlas(): the frame is let go at the next one's first bind
 
     struct Stats {
-        std::uint64_t frames = 0, composed = 0, redraws = 0, skipped = 0, captures = 0, masked = 0, shadows = 0;
+        std::uint64_t frames = 0, composed = 0, redraws = 0, skipped = 0, captures = 0, masked = 0, shadows = 0, covers = 0;
         double redrawMs = 0;
     };
     Stats take_stats();
@@ -91,6 +95,13 @@ private:
         ID3D11Resource* finalTexture = nullptr;  // compared, never used
         void* submitted = nullptr;               // the swapchain image it was copied to
     };
+    // What lies outside the shape, drawn at the nearest depth after each depth clear, so that the scene's draws fail there.
+    struct Cover {
+        Ptr<ID3D11ShaderResourceView> points;
+        UINT count = 0;
+        double saved = 0;
+        float aspect = 0;  // the box's, in tangents, it was made for; 0: to be made
+    };
     static constexpr int kMasks = 5;  // the shadow mask, the occlusion mask, the track surface's details
     struct PixelShader {
         Ptr<ID3D11PixelShader> game, moved;  // the game's, held so its address stays its own; its position twin
@@ -108,6 +119,8 @@ private:
     bool make(Target& t, std::uint32_t w, std::uint32_t h, DXGI_FORMAT texture, DXGI_FORMAT view, UINT bind = 0);
     bool wide_mask(Mask& m, DXGI_FORMAT format, bool store);
     void begin_eye(ID3D11DeviceContext* c);
+    void make_cover(int view, float aspect);
+    void cover(ID3D11DeviceContext* c);
     void capture(ID3D11DeviceContext* c, ID3D11ShaderResourceView* scene);
     void redraw(ID3D11DeviceContext* c, const SqvfrDrawCall& d);
     ID3D11RasterizerState* scissored(ID3D11RasterizerState* state, bool& hadScissor);
@@ -128,7 +141,15 @@ private:
 
     Ptr<ID3D11Device> device_;
     Ptr<ID3D11DeviceContext> own_;  // deferred: the game's state comes back after each run
-    Ptr<ID3D11VertexShader> vs_;
+    Ptr<ID3D11VertexShader> vs_, coverVs_;
+    Ptr<ID3D11DepthStencilState> nearest_;
+    SqvfrFocusArea area_ = {};
+    int areaMargin_ = 0;
+    bool areaOn_ = false;
+    float visible_[4] = {0, 0, 1, 1};
+    Cover cover_[2];                     // by view
+    Ptr<ID3D11DepthStencilView> cleared_;  // the depth cleared since the last cover, and whose view it is
+    Ptr<ID3D11Resource> clearedOf_;
     Ptr<ID3D11PixelShader> resolvePs_, maskPs_;
     Ptr<ID3D11SamplerState> linear_;
     Ptr<ID3D11RasterizerState> plain_;

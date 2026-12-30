@@ -317,6 +317,7 @@ struct Game {
             const float eye[4] = {static_cast<float>(view), 0, 0, 0};
             c->UpdateSubresource(cb.Get(), 0, nullptr, eye, 0, 0);
             c->ClearRenderTargetView(sceneV.Get(), black);
+            quad->clearing(c.Get(), depthV.Get(), D3D11_CLEAR_DEPTH);
             c->ClearDepthStencilView(depthV.Get(), D3D11_CLEAR_DEPTH, 1, 0);
             if (shadows) {
                 c->OMSetDepthStencilState(writeZ.Get(), 0);
@@ -615,6 +616,100 @@ static void test_quad_views(UINT samples) {
         q.targets(0, none, nullptr);
         q.frame_end();
         CHECK(!q.record(f) && q.atlas(g.c.Get(), eyes, uv) == nullptr);
+    }
+
+    // The focus mask: a strip at the left left out, the rest as before.
+    {
+        static UINT asked[2] = {};
+        static int asks;
+        asks = 0;
+        h.focus_mask_mesh = [](const SqvfrHost*, const SqvfrFocusArea* a, int32_t margin, uint32_t w, uint32_t tall, float* out,
+                               uint32_t capacity, double* saved) -> int32_t {
+            const float strip[12] = {-1, 1, -0.5f, 1, -1, -1, -0.5f, 1, -0.5f, -1, -1, -1};
+            CHECK(margin == 2 && a->radius == 0.5f && a->visible[2] == 1);
+            asked[0] = w;
+            asked[1] = tall;
+            asks += out == nullptr;
+            if (saved)
+                *saved = 0.25;
+            if (out && capacity >= 12)
+                std::memcpy(out, strip, sizeof strip);
+            return 6;
+        };
+        dr2::QuadView q(&h);
+        g.quad = &q;
+        q.sizes(W, H, FW, FH);
+        q.box(0.25, 0.3125);
+        q.eye_edges(0, eye);
+        q.eye_edges(1, eye);
+        q.session(g.d.Get());
+        SqvfrFocusArea area = sqvfr::sized<SqvfrFocusArea>();
+        area.radius = 0.5f;
+        q.shape(true, area, 2);
+        void* const eyes[2] = {g.out[0].Get(), g.out[1].Get()};
+        float uv[4][4] = {};
+        SqvfrViews4Frame f = sqvfr::sized<SqvfrViews4Frame>();
+        for (const bool masked : {true, false}) {
+            g.frame(false);  // the textures are made in the first
+            q.take_stats();
+            for (int i = 0; i < 2; ++i) {
+                g.frame(false);
+                CHECK(q.record(f));
+                q.shape(masked, area, 2);
+            }
+            if (!masked) {
+                g.frame(false);
+                CHECK(q.record(f) && q.shape_saved() == 0);
+            }
+            ID3D11Texture2D* const atlas = q.atlas(g.c.Get(), eyes, uv);
+            CHECK(atlas != nullptr);
+            if (!atlas)
+                break;
+            if (!masked) {
+                check_views(g, uv, atlas, f);
+                break;
+            }
+            // Both views' boxes are 0.6 x 0.3125 in tangents: that shape, no finer than the focus view.
+            CHECK(asks == 2 && asked[0] == FW && asked[1] == static_cast<UINT>(FW * 0.3125 / 0.6) && q.shape_saved() == 0.25);
+            CHECK(q.take_stats().covers == 4);
+            UINT w = 0, tall = 0;
+            const std::vector<std::uint32_t> px = g.read(atlas, w, tall);
+            int wrong = 0, out = 0;
+            for (int e = 0; e < 2; ++e) {
+                const int x0 = static_cast<int>(uv[e + 2][0] * w + 0.5f), y0 = static_cast<int>(uv[e + 2][1] * tall + 0.5f);
+                const float(&o)[4] = f.outerTan[e];
+                const float(&t)[4] = f.focusTan[e];
+                for (UINT y = 0; y < FH; ++y)
+                    for (UINT x = 0; x < FW; ++x) {
+                        const double cx = 2 * (x + 0.5) / FW - 1;
+                        if (std::fabs(cx + 0.5) < 0.04)
+                            continue;  // both in one pixel
+                        const bool left = cx < -0.5;
+                        const std::uint32_t p = px[(y0 + y) * w + x0 + x];
+                        double want[3];
+                        const double tx = t[0] + (x + 0.5) / FW * (t[1] - t[0]), ty = t[2] + (y + 0.5) / FH * (t[3] - t[2]);
+                        expected((tx - o[0]) / (o[1] - o[0]), (o[2] - ty) / (o[2] - o[3]), e, want);
+                        double off = 0;
+                        for (int k = 0; k < 3; ++k)
+                            off = std::max(off, std::fabs(((p >> (8 * k)) & 255) - want[k]));
+                        wrong += left ? off < 40 : off > 12;
+                        out += left;
+                    }
+            }
+            std::printf("quad: masked: %d pixels left out, %d wrong\n", out, wrong);
+            CHECK(out > 2000 && wrong == 0);
+        }
+        // The world and the car's inside: masked anew after the clear between them.
+        g.layers = true;
+        q.shape(true, area, 2);
+        g.frame(false);
+        q.take_stats();
+        g.frame(false);
+        CHECK(q.take_stats().covers == 4);
+        g.layers = false;
+        ID3D11Buffer* const no = nullptr;
+        g.c->VSSetConstantBuffers(3, 1, &no);
+        h.focus_mask_mesh = nullptr;
     }
 
     // The distance looked at: the car where it is, the world past it (which the game's own depth has lost by then).
