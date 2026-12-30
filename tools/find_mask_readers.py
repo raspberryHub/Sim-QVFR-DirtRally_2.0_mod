@@ -1,4 +1,5 @@
-"""Finds the pixel shaders that use the screen position for nothing but loading the shadow and ambient occlusion masks.
+"""Finds the pixel shaders that use the screen position for nothing but loading the eye-sized
+pictures the game makes before the scene: the shadow and ambient occlusion masks and the track surface's details.
 
     python tools/find_mask_readers.py <folder with ps-*.dxbc> <folder with their disassembly, ps-*.txt> <output header>
 
@@ -10,7 +11,8 @@ import re
 import struct
 import sys
 
-NAMES = {"TShadowMask": 0, "TDynamicAmbientOcclusionMask": 1}
+NAMES = {"TShadowMask": 0, "TDynamicAmbientOcclusionMask": 1, "TDeferredTrackDetail0Map": 2, "TDeferredTrackDetail1Map": 3,
+         "TDeferredTrackDetail2Map": 4}
 
 
 def masks(text):
@@ -39,8 +41,18 @@ def masks(text):
         for n in body[i + 1:]:
             op = n.split()[0]
             args = n[len(op):].split(", ")
-            if re.match(r"(loop|endloop|switch|case)", op):
-                return None  # not followed through loops
+            if re.match(r"(switch|case|default)", op):
+                return None  # not followed
+            # Code in a loop sees at most what is live before it, so one pass in order will do; after it the same, as it
+            # may have been left before any write.
+            if op == "loop":
+                branches.append([set(live), "loop"])
+                continue
+            if op == "endloop":
+                if not branches or branches[-1][1] != "loop":
+                    return None  # the conversion sits in the loop
+                live = branches.pop()[0]
+                continue
             if op == "else":
                 if not branches:  # the conversion sits in the first half: the other never saw it
                     branches.append([set(), None])
@@ -89,21 +101,22 @@ def main():
     for f in sorted(glob.glob(os.path.join(text, "ps-*.txt"))):
         s = open(f, encoding="latin-1").read()
         seen += 1
-        named += "TShadowMask " in s or "TDynamicAmbientOcclusionMask " in s
+        named += any(n + " " in s for n in NAMES)
         m = masks(s)
         if not m:
             continue
         b = open(os.path.join(dxbc, os.path.basename(f)[:-4] + ".dxbc"), "rb").read()
         at = {v: k for k, v in m.items()}
-        rows.append((*struct.unpack_from("<4I", b, 4), at.get(0, -1), at.get(1, -1)))
+        rows.append((*struct.unpack_from("<4I", b, 4), *(at.get(k, -1) for k in range(5))))
     rows.sort()
     with open(out, "w", encoding="utf-8", newline="\n") as h:
         h.write("// Made by tools/find_mask_readers.py: the game's pixel shaders (by checksum) that use the screen position for nothing\n"
-                "// but loading the shadow mask and the ambient occlusion mask, with the slots of the two (-1: not read).\n"
+                "// but loading the shadow mask, the ambient occlusion mask and the three pictures of the track surface's\n"
+                "// details, with their slots (-1: not read).\n"
                 "#pragma once\n#include <cstdint>\n\nnamespace dr2 {\n\nstruct MaskReader {\n    std::uint32_t checksum[4];\n"
-                "    signed char shadow, occlusion;\n};\n\ninline constexpr MaskReader kMaskReaders[] = {\n")
+                "    signed char shadow, occlusion, detail[3];\n};\n\ninline constexpr MaskReader kMaskReaders[] = {\n")
         for r in rows:
-            h.write("    {{0x%08x, 0x%08x, 0x%08x, 0x%08x}, %d, %d},\n" % r)
+            h.write("    {{0x%08x, 0x%08x, 0x%08x, 0x%08x}, %d, %d, {%d, %d, %d}},\n" % r)
         h.write("};\n\n}  // namespace dr2\n")
     print(seen, "pixel shaders,", named, "read a mask,", len(rows), "for nothing else")
 

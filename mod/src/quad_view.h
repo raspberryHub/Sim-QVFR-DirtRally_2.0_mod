@@ -10,7 +10,10 @@
 #include <string>
 #include <unordered_map>
 
+#include "burst.h"
 #include "focus_math.h"
+#include "focus_tone.h"
+#include "gaze_depth.h"
 #include "mod.hpp"
 
 namespace dr2 {
@@ -53,6 +56,16 @@ public:
         y = b.h > 0 ? focusH_ / b.h : 0;
     }
     const std::string& last_miss() const { return miss_; }
+    // Where to read how far away the player looks: the left eye's tangents, `valid` false for the box's centre.
+    void aim(float x, float y, bool valid);
+    double fixation_metres() const { return look_.metres(); }  // any thread
+    // Before each depth clear, and before each resolve of a widened texture: the look at the depth they come after.
+    void clearing(ID3D11DeviceContext* c, void* dsv, std::uint32_t flags);
+    void resolving(ID3D11DeviceContext* c, void* src);
+    GazeDepth& look() { return look_; }
+    std::string lookError;
+    Burst burst;
+    bool burstDone = false;  // set when one was written
     // After each of the game's dispatches: its shadow mask pass is run again for the focus view.
     void dispatched(ID3D11DeviceContext* c);
     std::string error;
@@ -78,10 +91,11 @@ private:
         ID3D11Resource* finalTexture = nullptr;  // compared, never used
         void* submitted = nullptr;               // the swapchain image it was copied to
     };
+    static constexpr int kMasks = 5;  // the shadow mask, the occlusion mask, the track surface's details
     struct PixelShader {
         Ptr<ID3D11PixelShader> game, moved;  // the game's, held so its address stays its own; its position twin
-        int slot[2] = {-1, -1};              // where it loads the shadow and the occlusion mask, if that is all it does
-    };                                       // with the screen position (mask_readers.h)
+        int slot[kMasks] = {-1, -1, -1, -1, -1};  // where it loads each, if that is all it does with the screen position
+    };                                            // (mask_readers.h)
     struct Mask {
         Target wide;  // laid out as the scene target: the focus view's mask in the room
         Ptr<ID3D11UnorderedAccessView> store;
@@ -91,7 +105,7 @@ private:
 
     bool attach(ID3D11Device* device);
     bool make(Target& t, std::uint32_t w, std::uint32_t h, DXGI_FORMAT texture, DXGI_FORMAT view, UINT bind = 0);
-    bool wide_mask(Mask& m, DXGI_FORMAT format);
+    bool wide_mask(Mask& m, DXGI_FORMAT format, bool store);
     void begin_eye(ID3D11DeviceContext* c);
     void capture(ID3D11DeviceContext* c, ID3D11ShaderResourceView* scene);
     void redraw(ID3D11DeviceContext* c, const SqvfrDrawCall& d);
@@ -100,6 +114,9 @@ private:
     bool mask(ID3D11DeviceContext* c, int kind, ID3D11ShaderResourceView* game);
     void full_screen(ID3D11RenderTargetView* target, const RectF& at, ID3D11PixelShader* ps, const float (&k)[12]);
     void run(ID3D11DeviceContext* c);
+    ID3D11ShaderResourceView* depth_view(ID3D11Resource* depth);
+    bool looking() const { return on_ && eye_ < 2 && eyes_[eye_].started && eyes_[eye_].view == 0; }
+    void look(ID3D11DeviceContext* c);
 
     const SqvfrHost* host_;
     std::uint32_t eyeW_ = 0, eyeH_ = 0, focusW_ = 0, focusH_ = 0;
@@ -111,7 +128,7 @@ private:
     Ptr<ID3D11Device> device_;
     Ptr<ID3D11DeviceContext> own_;  // deferred: the game's state comes back after each run
     Ptr<ID3D11VertexShader> vs_;
-    Ptr<ID3D11PixelShader> resolvePs_, focusPs_, maskPs_;
+    Ptr<ID3D11PixelShader> resolvePs_, maskPs_;
     Ptr<ID3D11SamplerState> linear_;
     Ptr<ID3D11RasterizerState> plain_;
     Ptr<ID3D11Buffer> pixelRemap_, constants_;
@@ -128,7 +145,14 @@ private:
     Ptr<ID3D11Resource> depth_;   // the bound depth, when it is a widened one
     Ptr<ID3D11Resource> depthOf_; // whose view the next is
     Ptr<ID3D11ShaderResourceView> depthView_;
-    Mask masks_[2];
+    Mask masks_[kMasks];
+    FocusTone tone_;
+    GazeDepth look_;
+    Ptr<ID3D11Resource> sceneDepth_;  // the depth the left eye is drawn with
+    float aim_[2] = {}, aimed_[2] = {};
+    bool aimValid_ = false;
+    int layer_ = 0;                             // depth clears since the left eye began
+    bool cameraDue_ = false, looked_ = false;   // nothing drawn in this layer yet; its depth already read
     int eye_ = 0;
     Eye eyes_[2];
     int order_[2] = {0, 1};       // the view each drawn eye is, as the last frame's copies showed

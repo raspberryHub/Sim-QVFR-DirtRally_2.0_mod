@@ -2,7 +2,7 @@
 
 Community-Mod für [Sim-QVFR](https://github.com/Williem3/Sim-QVFR). Ziel: Quad-View mit Eye-Tracking und View-Crop.
 
-**Stand: 0.7.0, erster Quad-View (experimentell).** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
+**Stand: 0.9.1, erster Quad-View (experimentell).** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
 
 ## Modus
 
@@ -19,8 +19,9 @@ Crop, Randauflösung und Fokusdichte vor dem Spielstart einstellen.
 
 ### Grenzen des Fokusbereichs
 
-- Sonnenschatten berechnet das Spiel dort in der Auflösung des Fokusbereichs. Umgebungsschatten werden aus dem Randbild hochgerechnet: saubere Kanten an Gegenständen, aber nicht mehr Details im Schatten selbst. Spiegelungen haben die Auflösung des Randbilds.
-- Belichtung, Farben und Leuchten werden aus dem fertigen Augenbild übernommen, nicht neu berechnet.
+- Sonnenschatten berechnet das Spiel dort in der Auflösung des Fokusbereichs. Umgebungsschatten und Belagsdetails der Strecke (z. B. Reifenspuren) werden aus dem Randbild hochgerechnet: saubere Kanten an Gegenständen, aber nicht mehr Details im Schatten selbst. Spiegelungen haben die Auflösung des Randbilds.
+- Beide Fokusbereiche treffen sich dort, wo du hinschaust, auch im nahen Cockpit. Die Entfernung kommt aus der Tiefe des Spiels (Außenwelt und Cockpit).
+- Belichtung und Farben leitet die Mod aus dem fertigen Augenbild ab, Dunst und Leuchten übernimmt sie nur großflächig.
 - Einblendungen im Bild bleiben so scharf wie das Randbild.
 - Jeder Zeichenaufruf der Szene läuft doppelt. Das kostet CPU-Zeit.
 
@@ -34,6 +35,10 @@ Crop, Randauflösung und Fokusdichte vor dem Spielstart einstellen.
 ## Performance-Overlay
 
 Ein- und ausschalten mit der Overlay-Taste aus dem Launcher (**Headset › Hotkeys**, Standard Strg+Alt+P). Die Größe des Fokusbereichs wirkt im Modus „Quad-View“ sofort, die Auflösungen ab dem nächsten Spielstart.
+
+## Serienaufnahme zur Fehlersuche
+
+Im Modus „Quad-View“ mit Strg+Alt+B: sechs Bilder des linken Auges in Folge, samt den Zwischenstufen, nach `games/dr2/logs/captures/burst-…` im Sim-QVFR-Ordner (etwa 250 MB). Ein Ton beim Start, ein zweiter, wenn alles geschrieben ist. Das Spiel steht dabei kurz.
 
 ## Bauen
 

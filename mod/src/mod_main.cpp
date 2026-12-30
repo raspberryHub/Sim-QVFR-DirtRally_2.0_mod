@@ -93,7 +93,7 @@ public:
 
     void instance_created(const wchar_t* ini, const wchar_t*) override {
         const std::string sha = exe_sha256();
-        log("dr2: 0.7.0, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
+        log("dr2: 0.9.1, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
             sha == kKnownExe ? "known build" : "unknown build");
         status.set("state", "Gestartet, wartet auf das Spielbild");
         if (!hooks())
@@ -153,6 +153,11 @@ public:
         for (int e = 0; e < 2; ++e)
             quad_.gaze(e, valid[e] ? tan[e][0] : 0, valid[e] ? tan[e][1] : 0);
     }
+    void qvfr_set_fixation_aim(const float (&tan)[2], bool valid) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        quad_.aim(tan[0], tan[1], valid);
+    }
+    double qvfr_fixation_m() override { return quad() ? quad_.fixation_metres() : 0; }
     void qvfr_set_live(double x, double y, double, bool) override {
         std::lock_guard<std::mutex> lock(mutex_);
         quad_.box(x, y);
@@ -265,7 +270,7 @@ public:
         if (quad())
             o.resolve_replace = [](void* ctx, void* dst, uint32_t ds, void* src, uint32_t ss, uint32_t f) -> int32_t {
                 bool done = false;
-                self->observe(ctx, [&](auto* x) { done = self->room_.resolve(x, dst, ds, src, ss, f); });
+                self->observe(ctx, [&](auto* x) { self->quad_.resolving(x, src); done = self->room_.resolve(x, dst, ds, src, ss, f); });
                 return done ? 1 : 0;
             };
         o.dispatch = [](void* ctx, uint32_t x, uint32_t y, uint32_t z) {
@@ -276,8 +281,12 @@ public:
         o.clear_target = [](void* ctx, void* v, const float color[4]) {
             self->observe(ctx, [&](auto*) { self->census_.clear(v, false, color[0]); });
         };
-        o.clear_depth = [](void* ctx, void* v, uint32_t, float z, uint32_t) {
-            self->observe(ctx, [&](auto*) { self->census_.clear(v, true, z); });
+        o.clear_depth = [](void* ctx, void* v, uint32_t flags, float z, uint32_t) {
+            self->observe(ctx, [&](auto* x) {
+                self->census_.clear(v, true, z);
+                if (self->quad())
+                    self->quad_.clearing(x, v, flags);
+            });
         };
         o.copy_after = [](void* ctx, const SqvfrCopyCall* k, int32_t) {
             self->observe(ctx, [&](auto* x) {
@@ -309,6 +318,8 @@ public:
             host_->multi_view_shaders_frame_end();
         if (!hooked_)
             return;
+        if (quad())
+            burst_key();
         std::string text;
         bool logNow = false;
         double mean = 0, worst = 0, fps = 0;
@@ -365,12 +376,23 @@ public:
                 dr2::QuadView::Stats q;
                 std::string miss, error;
                 double sharpX = 0, sharpY = 0;
+                dr2::GazeDepth::Layer world, car;
+                unsigned looks = 0, onCar = 0, refused = 0;
+                std::string lookError;
                 {
                     std::lock_guard<std::mutex> lock(mutex_);
                     q = quad_.take_stats();
                     miss = quad_.last_miss();
                     error = quad_.error;
                     quad_.sharpness(sharpX, sharpY);
+                    dr2::GazeDepth& look = quad_.look();
+                    world = look.world;
+                    car = look.car;
+                    looks = look.looks;
+                    onCar = look.onCar;
+                    refused = look.refused;
+                    look.looks = look.onCar = look.refused = 0;
+                    lookError = quad_.lookError;
                 }
                 const double n = q.frames ? static_cast<double>(q.frames) : 1.0;
                 log("dr2: focus views: %llu of %llu frames composed, per frame %.0f draws repeated (%.0f with fine shadows, %.0f skipped, %.2f ms CPU), "
@@ -380,6 +402,11 @@ public:
                     static_cast<double>(q.captures) / n, 100 * sharpX * layout_.outer, 100 * sharpY * layout_.outer,
                     miss.empty() ? "none" : miss.c_str(), error.empty() ? "" : "; off: ",
                     error.c_str());
+                log("dr2: gaze depth: %.2f m; %u looks, %u on the car's inside, %u refused; world %.2f m (near %.3f, camera %s, scale %.3f), "
+                    "car %.2f m (near %.3f, camera %s, scale %.3f)%s%s",
+                    quad_.fixation_metres(), looks, onCar, refused, world.metres, -world.b, world.known > 0 ? "read" : "assumed",
+                    world.scale, car.metres, -car.b, car.known > 0 ? "read" : "assumed", car.scale,
+                    lookError.empty() ? "" : "; off: ", lookError.c_str());
                 if (dump_)
                     log("dr2: compute shaders: %u named, %u new files", dr2::ComputeNames::seen.load(), dr2::ComputeNames::written.load());
                 log("dr2: fine shadows %s: %u pixel shaders met, %u named, %u of the list; %.2f shadow passes of its own a frame; last mask not made: %s",
@@ -419,6 +446,31 @@ private:
         drawThread_ = GetCurrentThreadId();
         gpu_.begin(c);
         f(c);
+    }
+    // Ctrl+Alt+B, on the thread of xrEndFrame.
+    void burst_key() {
+        const auto down = [](int k) { return (GetAsyncKeyState(k) & 0x8000) != 0; };
+        const bool now = down(VK_CONTROL) && down(VK_MENU) && down('B');
+        const bool pressed = now && !burstKey_;
+        burstKey_ = now;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (quad_.burstDone) {
+            quad_.burstDone = false;
+            log("dr2: burst written: %d of %d pictures", quad_.burst.written, quad_.burst.asked);
+            MessageBeep(MB_ICONASTERISK);
+        }
+        if (!pressed || quad_.burst.wanted())
+            return;
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        wchar_t name[64];
+        swprintf_s(name, L"\\burst-%02u%02u-%02u%02u%02u", t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+        const std::wstring captures = std::wstring(host_->log_dir()) + L"\\captures";
+        CreateDirectoryW(captures.c_str(), nullptr);
+        CreateDirectoryW((captures + name).c_str(), nullptr);
+        quad_.burst.start(6, captures + name + L"\\");
+        log("dr2: burst asked");
+        MessageBeep(MB_OK);
     }
     void note_other_context(void* ctx) {
         if (otherContexts_++ < 4)
@@ -466,6 +518,7 @@ private:
     dr2::Census census_;
     dr2::GpuClock gpu_;
     dr2::CaptureSchedule schedule_;
+    bool burstKey_ = false;
     DWORD drawThread_ = 0;
     std::uint64_t frames_ = 0, lastFrames_ = 0, otherThread_ = 0;
     std::uint32_t draws_ = 0, executes_ = 0;

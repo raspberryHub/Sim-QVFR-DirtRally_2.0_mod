@@ -66,8 +66,20 @@ float stripes(float2 uv) { return 0.55 + 0.4 * sin(uv.x * 330) * cos(uv.y * 210)
     float2 uv = float2((p.x / -p.z + 1.2) / 2.1, (1.1 - p.y / -p.z) / 2);
     g_shadowMask[id.xy] = stripes(uv) * cascades.x + shadowDepthMaps.Load(int4(0, 0, 0, 0)) + TMSAAMask.Load(int3(0, 0, 0));
 }
+// The world 20 m away; the car's inside 0.7 m away on the left half, with a near plane of its own; its glass at 0.3 m.
+float4 worldZ(V i, out float z : SV_Depth) : SV_Target { z = 1.0000228 - 0.0500012 / 20; return 0; }
+float4 carZ(V i, out float z : SV_Depth) : SV_Target { if (i.uv.x > 0.5) discard; z = 1.0001 - 0.1 / 0.7; return 0; }
+float4 glassZ(V i, out float z : SV_Depth) : SV_Target { z = 1.0001 - 0.1 / 0.3; return 0; }
 Texture2D<float4> TShadowMask : register(t0);
 float4 shaded(V i) : SV_Target { return float4(pattern(i.uv) * TShadowMask.Load(int3(i.p.xy, 0)).r, 1); }
+// The track: with the occlusion and the surface's details, one of them signed. As track_details() fills them, all 1.
+Texture2D<float4> occlusion : register(t1);
+Texture2D<float4> detail0 : register(t6);
+Texture2D<float4> detail1 : register(t7);
+float4 track(V i) : SV_Target {
+    int3 at = int3(i.p.xy, 0);
+    return float4(pattern(i.uv) * TShadowMask.Load(at).r * occlusion.Load(at).r * detail0.Load(at).b * -detail1.Load(at).a, 1);
+}
 Texture2DMS<float4> ms : register(t0);
 float4 resolve(V i) : SV_Target { return (ms.Load(int2(i.p.xy), 0) + ms.Load(int2(i.p.xy), 1) + ms.Load(int2(i.p.xy), 2) + ms.Load(int2(i.p.xy), 3)) / 4; }
 Texture2D<float4> hdr : register(t0);
@@ -76,12 +88,19 @@ float4 final(V i) : SV_Target { return float4(tone(hdr.Load(int3(i.p.xy, 0)).rgb
 )";
 
 struct Game {
+    UINT samples = 4;
+    bool layers = false;
+    ComPtr<ID3D11PixelShader> worldPs, carPs, glassPs;
+    ComPtr<ID3D11Buffer> worldCb, carCb;
     ComPtr<ID3D11Device> d;
     ComPtr<ID3D11DeviceContext> c;
     ComPtr<ID3D11Texture2D> mask;
     ComPtr<ID3D11RenderTargetView> maskV;
     ComPtr<ID3D11ShaderResourceView> maskS;
     ComPtr<ID3D11PixelShader> beforePs, maskPs, shadedPs;
+    ComPtr<ID3D11PixelShader> trackPs;
+    ComPtr<ID3D11ShaderResourceView> detailS[3];  // the occlusion, the two details
+    bool track = false;
     ComPtr<ID3D11DepthStencilState> writeZ, noZ;
     bool shadows = false;
     ComPtr<ID3D11PixelShader> leavesPs, leavesMaskPs;
@@ -105,16 +124,36 @@ struct Game {
             std::printf("%s\n", x ? static_cast<const char*>(x->GetBufferPointer()) : e);
         return b;
     }
-    bool texture(UINT w, UINT samples, DXGI_FORMAT f, UINT bind, ComPtr<ID3D11Texture2D>& t) {
-        const D3D11_TEXTURE2D_DESC td = {w, H, 1, 1, f, {samples, 0}, D3D11_USAGE_DEFAULT, bind, 0, 0};
+    bool texture(UINT w, UINT count, DXGI_FORMAT f, UINT bind, ComPtr<ID3D11Texture2D>& t) {
+        const D3D11_TEXTURE2D_DESC td = {w, H, 1, 1, f, {count, 0}, D3D11_USAGE_DEFAULT, bind, 0, 0};
         return SUCCEEDED(d->CreateTexture2D(&td, nullptr, &t));
+    }
+    // The track's shader, named as the one the game draws most of the track with.
+    bool track_details() {
+        const std::uint32_t name[4] = {0x158cc74c, 0xaee25b20, 0x52edcb27, 0x3bb20f75};
+        const ComPtr<ID3DBlob> b = build("track", "ps_5_0");
+        if (!b || FAILED(d->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &trackPs)))
+            return false;
+        trackPs->SetPrivateData(sqvfr::kShaderChecksum, sizeof name, name);
+        const DXGI_FORMAT formats[3] = {DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_SNORM};
+        const float fill[3][4] = {{1, 0, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, -1}};
+        for (int i = 0; i < 3; ++i) {
+            ComPtr<ID3D11Texture2D> t;
+            ComPtr<ID3D11RenderTargetView> v;
+            if (!texture(W, 1, formats[i], D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, t) ||
+                FAILED(d->CreateRenderTargetView(t.Get(), nullptr, &v)) ||
+                FAILED(d->CreateShaderResourceView(t.Get(), nullptr, detailS[i].ReleaseAndGetAddressOf())))
+                return false;
+            c->ClearRenderTargetView(v.Get(), fill[i]);
+        }
+        return true;
     }
     bool make() {
         if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d, nullptr, &c)))
             return false;
         const UINT rs = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-        bool ok = texture(W + FW, 4, DXGI_FORMAT_R11G11B10_FLOAT, rs, scene) &&
-                  texture(W + FW, 4, DXGI_FORMAT_R24G8_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE, depth) &&
+        bool ok = texture(W + FW, samples, DXGI_FORMAT_R11G11B10_FLOAT, rs, scene) &&
+                  texture(W + FW, samples, DXGI_FORMAT_R24G8_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE, depth) &&
                   texture(W, 1, DXGI_FORMAT_R8_UNORM, rs | D3D11_BIND_UNORDERED_ACCESS, mask) &&
                   texture(W, 1, DXGI_FORMAT_R11G11B10_FLOAT, rs, hdr);
         for (int i = 0; i < 2; ++i)
@@ -127,6 +166,24 @@ struct Game {
                                bl = build("beforeLeaves", "ps_5_0"), bk = build("makeLeavesMask", "ps_5_0");
         if (!ok || !v || !s || !r || !f || !bz || !bm || !bs || !bl || !bk)
             return false;
+        ComPtr<ID3D11PixelShader>* const to[3] = {std::addressof(worldPs), std::addressof(carPs), std::addressof(glassPs)};
+        for (int i = 0; i < 3; ++i) {
+            const ComPtr<ID3DBlob> b = build(i == 0 ? "worldZ" : i == 1 ? "carZ" : "glassZ", "ps_5_0");
+            if (!b || FAILED(d->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, to[i]->ReleaseAndGetAddressOf())))
+                return false;
+        }
+        for (int i = 0; i < 2; ++i) {  // laid out as the game's camera: 272 bytes, the projection first
+            float m[68] = {};
+            m[0] = 0.8f;
+            m[5] = 1.4f;
+            m[10] = i ? -1.0001f : -1.0000228f;
+            m[11] = -1;
+            m[14] = i ? -0.1f : -0.0500012f;
+            const CD3D11_BUFFER_DESC md(sizeof m, D3D11_BIND_CONSTANT_BUFFER);
+            const D3D11_SUBRESOURCE_DATA mi = {m, 0, 0};
+            if (FAILED(d->CreateBuffer(&md, &mi, i ? &carCb : &worldCb)))
+                return false;
+        }
         CD3D11_DEPTH_STENCIL_DESC zd(D3D11_DEFAULT);
         zd.DepthFunc = D3D11_COMPARISON_ALWAYS;
         ok = SUCCEEDED(d->CreateDepthStencilState(&zd, &writeZ));
@@ -259,10 +316,32 @@ struct Game {
                     compute_mask();
                 else
                     pass(maskV.Get(), nullptr, nullptr, leaves ? leavesMaskPs.Get() : maskPs.Get());
-                pass(sceneV.Get(), depthV.Get(), maskS.Get(), shadedPs.Get());
+                if (track) {
+                    c->PSSetShaderResources(1, 1, detailS[0].GetAddressOf());
+                    c->PSSetShaderResources(6, 1, detailS[1].GetAddressOf());
+                    c->PSSetShaderResources(7, 1, detailS[2].GetAddressOf());
+                }
+                pass(sceneV.Get(), depthV.Get(), maskS.Get(), track ? trackPs.Get() : shadedPs.Get());
+                for (UINT k = 0; k < 3 && track; ++k) {
+                    ComPtr<ID3D11ShaderResourceView> now;
+                    c->PSGetShaderResources(k ? 5 + k : 1, 1, &now);
+                    CHECK(now == detailS[k]);
+                }
                 ComPtr<ID3D11ShaderResourceView> in;
                 c->PSGetShaderResources(0, 1, &in);
                 CHECK(in == maskS);
+                c->OMSetDepthStencilState(nullptr, 0);
+            } else if (layers) {
+                c->OMSetDepthStencilState(writeZ.Get(), 0);
+                c->VSSetConstantBuffers(3, 1, worldCb.GetAddressOf());
+                pass(sceneV.Get(), depthV.Get(), nullptr, worldPs.Get());
+                quad->resolving(c.Get(), scene.Get());  // the game's first resolve, before the car: nothing to do
+                quad->clearing(c.Get(), depthV.Get(), D3D11_CLEAR_DEPTH);
+                c->ClearDepthStencilView(depthV.Get(), D3D11_CLEAR_DEPTH, 1, 0);
+                c->VSSetConstantBuffers(3, 1, carCb.GetAddressOf());
+                pass(sceneV.Get(), depthV.Get(), nullptr, carPs.Get());
+                quad->resolving(c.Get(), scene.Get());
+                pass(sceneV.Get(), depthV.Get(), nullptr, glassPs.Get());
                 c->OMSetDepthStencilState(nullptr, 0);
             } else {
                 pass(sceneV.Get(), depthV.Get(), nullptr, scenePs.Get());
@@ -307,6 +386,21 @@ struct Game {
         return px;
     }
 };
+
+// The core's depth reader: the middle of the small texture, at once.
+Game* reading = nullptr;
+double readMetres = 0;
+int reads = 0;
+int32_t fake_request(void*, void* depth, const int32_t (&rect)[4], int32_t px, int32_t py, int32_t step, double a, double b) {
+    UINT w = 0, h = 0;
+    const std::vector<std::uint32_t> t = reading->read(static_cast<ID3D11Texture2D*>(depth), w, h);
+    CHECK(rect[2] == static_cast<int>(w) && rect[3] == static_cast<int>(h) && px >= step && px + step < rect[2]);
+    float z;
+    std::memcpy(&z, &t[py * w + px], sizeof z);
+    readMetres = z > 0 ? b / (z - a) : 10000;
+    ++reads;
+    return 1;
+}
 
 double srgb(double v) { return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055; }
 
@@ -403,8 +497,16 @@ void test_compute_names() {
     CHECK(RemoveDirectoryW(folder.c_str()));
 }
 
+static void test_quad_views(UINT samples);
+
 void test_quad_view() {
     test_compute_names();
+    test_quad_views(4);
+    test_quad_views(8);
+}
+
+static void test_quad_views(UINT samples) {
+    std::printf("quad: %ux multisampling\n", samples);
     const float eye[4] = {-1.4f, 1.0f, 0.5f, -0.5f};
     float box[4];
     dr2::focus_box(eye, 0.6f, 0.4f, 0.95f, 0, box);  // too far right: moved in
@@ -424,10 +526,18 @@ void test_quad_view() {
         out->width = W + FW;
         out->askedHeight = out->height = H;
         out->format = t == widened[0] ? DXGI_FORMAT_R11G11B10_FLOAT : DXGI_FORMAT_D24_UNORM_S8_UINT;
-        out->samples = 4;
+        out->samples = 4;  // not looked at
         return 1;
     };
+    h.fixation_create = [](void*, const char*) -> void* { return &readMetres; };
+    h.fixation_destroy = [](void*) {};
+    h.fixation_request = [](void* f, void* t, const int32_t rect[4], int32_t px, int32_t py, int32_t step, double, double, double a,
+                            double b) -> int32_t { return fake_request(f, t, *reinterpret_cast<const int32_t(*)[4]>(rect), px, py, step, a, b); };
+    h.fixation_frame_end = [](void*) {};
+    h.fixation_metres = [](void*) { return readMetres; };
     Game g;
+    g.samples = samples;
+    reading = &g;
     CHECK(g.make());
     if (!g.finalPs || !g.cb)
         return;
@@ -466,11 +576,68 @@ void test_quad_view() {
             check_views(g, uv, atlas, f);
         else
             std::printf("quad: %s %s\n", q.last_miss().c_str(), q.error.c_str());
+        {
+            wchar_t dir[MAX_PATH];
+            GetTempPathW(MAX_PATH, dir);
+            const std::wstring stem = std::wstring(dir) + L"dr2-burst-" + std::to_wstring(GetCurrentProcessId()) + L"-";
+            q.burst.start(2, stem);
+            for (int i = 0; i < 2; ++i) {
+                CHECK(!q.burstDone);
+                g.frame(swapped);
+                CHECK(q.atlas(g.c.Get(), eyes, uv) != nullptr);
+            }
+            CHECK(q.burstDone && q.burst.written == 8 && q.burst.asked == 8 && !q.burst.wanted());
+            WIN32_FIND_DATAW fd;
+            int files = 0;
+            const HANDLE find = FindFirstFileW((stem + L"*").c_str(), &fd);
+            CHECK(find != INVALID_HANDLE_VALUE);
+            do {
+                const std::wstring n = fd.cFileName;
+                if (n.find(L"-focus-104x64.rgba8") != n.npos)
+                    CHECK(fd.nFileSizeLow == FW * FH * 4);
+                files += DeleteFileW((dir + n).c_str());
+            } while (FindNextFileW(find, &fd));
+            FindClose(find);
+            CHECK(files == 9);
+        }
         // A frame without a scene has no four views.
         void* none[1] = {nullptr};
         q.targets(0, none, nullptr);
         q.frame_end();
         CHECK(!q.record(f) && q.atlas(g.c.Get(), eyes, uv) == nullptr);
+    }
+
+    // The distance looked at: the car where it is, the world past it (which the game's own depth has lost by then).
+    {
+        dr2::QuadView q(&h);
+        g.quad = &q;
+        g.layers = true;
+        q.sizes(W, H, FW, FH);
+        q.box(0.25, 0.3125);
+        q.eye_edges(0, eye);
+        q.eye_edges(1, eye);
+        q.session(g.d.Get());
+        void* none[1] = {nullptr};
+        const struct { float x; bool valid; double metres; } looks[] = {{-0.8f, true, 0.7}, {0.5f, true, 20}, {0.5f, false, 0.7}, {5, true, 20}};
+        for (const auto& l : looks) {
+            q.gaze(0, l.valid ? 0 : -0.9f, 0);
+            q.aim(l.x, 0.1f, l.valid);
+            reads = 0;
+            for (int i = 0; i < 2; ++i) {
+                g.frame(false);
+                q.targets(0, none, nullptr);
+            }
+            std::printf("quad: looked at %.2f m, wanted %.2f\n", q.fixation_metres(), l.metres);
+            CHECK(q.lookError.empty() && reads == 2 && std::fabs(q.fixation_metres() / l.metres - 1) < 0.01);
+        }
+        g.c->Flush();
+        CHECK(q.look().looks > 0 && q.look().refused == 0 && q.look().world.known == 1 && std::fabs(q.look().world.b + 0.05f) < 1e-4f &&
+              std::fabs(q.look().world.metres - 20) < 0.2f && q.look().world.scale == 0.8f);
+        g.layers = false;
+        ID3D11Buffer* const no = nullptr;
+        g.c->VSSetConstantBuffers(3, 1, &no);
+        q.detach();
+        CHECK(q.fixation_metres() == 0);
     }
 
     // The shadow's edge lies on the border of two things: sharp in the focus view too, on the right thing.
@@ -502,7 +669,12 @@ void test_quad_view() {
     q.frame_end();
     g.frame(false);
     CHECK(q.record(f));
-    ID3D11Texture2D* const second = q.atlas(g.c.Get(), eyes, uv);
+    ID3D11Texture2D* second = q.atlas(g.c.Get(), eyes, uv);
+    for (int i = 0; i < 10 && second; ++i) {  // the tone curve settles after the change of scene
+        g.frame(false);
+        CHECK(q.record(f));
+        second = q.atlas(g.c.Get(), eyes, uv);
+    }
     CHECK(second != nullptr);
     if (second) {
         for (int limit : {4, 6, 12})
@@ -534,5 +706,26 @@ void test_quad_view() {
                     100 * offBy[own]);
     }
     CHECK(offBy[1] < 0.02 && offBy[0] > 10 * offBy[1] + 0.1);
+    // The track, whose shader reads the surface's details too: its shadows as fine.
+    CHECK(g.track_details());
+    g.track = q.ownShadows = true;
+    q.targets(0, none, nullptr);
+    q.frame_end();
+    q.take_stats();
+    ID3D11Texture2D* road = nullptr;
+    for (int i = 0; i < 10; ++i) {
+        g.frame(false);
+        CHECK(q.record(f));
+        road = q.atlas(g.c.Get(), eyes, uv);
+    }
+    CHECK(road && q.take_stats().masked == 20);
+    if (road) {
+        const double off = clearly_off(g, uv, road, f, 8);
+        std::printf("quad: fine stripes on the track: %.2f%% of the focus pixels clearly off\n", 100 * off);
+        CHECK(off < 0.02);
+    }
+    g.track = false;
     striped = shadowed = false;
+    g.quad = nullptr;
+    reading = nullptr;
 }
