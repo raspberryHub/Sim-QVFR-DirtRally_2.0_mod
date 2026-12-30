@@ -1,9 +1,9 @@
 {
   "id": "dirtrally2",
   "name": "DiRT Rally 2.0",
-  "description": "Quad-View und View-Crop fuer DiRT Rally 2.0 (experimentell, ueber OpenComposite)",
+  "description": "Quad View and view crop for DiRT Rally 2.0 (experimental, through OpenComposite)",
   "author": "raspberryHub",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "source": "https://github.com/raspberryHub/Sim-QVFR-DirtRally_2.0_mod",
   "license": "MIT",
   "updates": { "repo": "raspberryHub/Sim-QVFR-DirtRally_2.0_mod", "asset": "sqvfr-mod-dirtrally2-*.zip", "prerelease": false },

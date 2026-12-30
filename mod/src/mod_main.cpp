@@ -94,9 +94,9 @@ public:
 
     void instance_created(const wchar_t* ini, const wchar_t*) override {
         const std::string sha = exe_sha256();
-        log("dr2: 0.9.5, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
+        log("dr2: 0.9.6, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
             sha == kKnownExe ? "known build" : "unknown build");
-        status.set("state", "Gestartet, wartet auf das Spielbild");
+        status.set("state", "Started, waiting for the game's picture");
         if (!hooks())
             return;
         if (on_ && dump_) {  // before the core's own hooks, on a device they have not touched
@@ -230,7 +230,7 @@ public:
     // OpenComposite makes a first session on a device of its own, then one on the game's.
     void d3d11_session(void* device) override {
         if (!hooks() && device)  // the core does the rest of these modes: nothing here to watch or to time
-            status.set("state", (std::string(mode_name()) + ": aktiv").c_str());
+            status.set("state", (std::string(mode_name()) + ": active").c_str());
         if (!hooks() || hooked_ || !device)
             return;
         auto* d = static_cast<ID3D11Device*>(device);
@@ -322,7 +322,7 @@ public:
         hooked_ = host_->d3d11_hooks_install(c.Get(), wanted, &o) != 0;
         log("dr2: D3D11 hooks %s", hooked_ ? "on" : "unavailable: no analysis and no timings");
         if (!hooked_)
-            status.set("state", quad() ? "Quad-View nicht moeglich: D3D11-Hooks fehlen (siehe Log)" : "Analyse nicht moeglich: D3D11-Hooks fehlen (siehe Log)");
+            status.set("state", quad() ? "Quad View unavailable: no D3D11 hooks (see the log)" : "Analysis unavailable: no D3D11 hooks (see the log)");
     }
 
     void frame_end() override {
@@ -430,7 +430,7 @@ public:
             }
             char s[160];
             if (on_)
-                std::snprintf(s, sizeof s, "%s: %.0f fps, %d Bilder aufgezeichnet", mode_name(), fps, captures);
+                std::snprintf(s, sizeof s, "%s: %.0f fps, %d frames recorded", mode_name(), fps, captures);
             else
                 std::snprintf(s, sizeof s, "%s: %.0f fps", mode_name(), fps);
             status.set("state", s);
@@ -455,7 +455,7 @@ private:
     bool quad() const { return mode_ == dr2::Mode::quad; }
     bool hooks() const { return on_ || quad(); }
     const char* mode_name() const {
-        return mode_ == dr2::Mode::quad ? "Quad-View" : mode_ == dr2::Mode::crop ? "Crop" : mode_ == dr2::Mode::periphery ? "Randbild" : "Original";
+        return mode_ == dr2::Mode::quad ? "Quad View" : mode_ == dr2::Mode::crop ? "View crop" : mode_ == dr2::Mode::periphery ? "Periphery only" : "Original";
     }
     template <class F> void observe(void* ctx, F&& f) {
         auto* c = static_cast<ID3D11DeviceContext*>(ctx);

@@ -1,12 +1,12 @@
 {
   "settings": [
-    {"type": "section", "id": "view", "label": "Bild", "help": "Aenderungen gelten ab dem naechsten Spielstart."},
-    {"type": "choice", "key": "mode", "label": "Modus", "help": "Quad-View: Randbild in der eingestellten Randaufloesung, scharfer Fokusbereich dort, wo du hinschaust; der View-Crop wirkt mit. View-Crop: nur der Ausschnitt, ueberall voll scharf. Nur Randbild: Test ohne Fokusbereich. Original: wie ohne Mod.", "default": "quad", "options": [{"value": "quad", "label": "Quad-View"}, {"value": "crop", "label": "View-Crop"}, {"value": "periphery", "label": "Nur Randbild"}, {"value": "analysis", "label": "Original"}]},
-    {"type": "toggle", "key": "fine_shadows", "label": "Feine Schatten im Fokusbereich", "help": "Berechnet die Schatten im Fokusbereich in dessen Schaerfe, unabhaengig von der Randaufloesung. Bei falschen Schatten dort ausschalten.", "default": true, "enable_if": {"key": "mode", "equals": "quad"}},
-    {"type": "section", "id": "analysis", "label": "Analyse", "help": "Protokolliert, wie das Spiel ein Bild aufbaut. Aendert nichts am Bild."},
-    {"type": "toggle", "key": "census", "label": "Analyse aufzeichnen", "help": "Nur zur Fehlersuche noetig. Gilt ab dem naechsten Start.", "default": false},
-    {"type": "slider", "key": "census_every", "label": "Abstand der Aufnahmen", "help": "Sekunden zwischen zwei aufgezeichneten Bildern.", "min": 5, "max": 60, "step": 5, "default": 15, "unit": "s", "enable_if": {"key": "census", "equals": true}},
-    {"type": "toggle", "key": "dump_shaders", "label": "Shader speichern", "help": "Legt die Shader des Spiels lokal im Captures-Ordner ab.", "default": false, "enable_if": {"key": "census", "equals": true}},
-    {"type": "text", "key": "state", "status": true, "text": "Noch nicht gestartet"}
+    {"type": "section", "id": "view", "label": "Picture", "help": "Changes apply from the next game start."},
+    {"type": "choice", "key": "mode", "label": "Mode", "help": "Quad View: the periphery at the resolution you set, with a sharp focus area where you look; the view crop applies too. View crop: the crop alone, sharp everywhere. Periphery only: a test without the focus area. Original: as without the mod.", "default": "quad", "options": [{"value": "quad", "label": "Quad View"}, {"value": "crop", "label": "View crop"}, {"value": "periphery", "label": "Periphery only"}, {"value": "analysis", "label": "Original"}]},
+    {"type": "toggle", "key": "fine_shadows", "label": "Fine shadows in the focus area", "help": "Computes the shadows in the focus area at its own sharpness, whatever the periphery resolution. Turn it off if shadows look wrong there.", "default": true, "enable_if": {"key": "mode", "equals": "quad"}},
+    {"type": "section", "id": "analysis", "label": "Analysis", "help": "Logs how the game builds a frame. Changes nothing in the picture."},
+    {"type": "toggle", "key": "census", "label": "Record analysis", "help": "Only needed for troubleshooting. Applies from the next game start.", "default": false},
+    {"type": "slider", "key": "census_every", "label": "Recording interval", "help": "Seconds between two recorded frames.", "min": 5, "max": 60, "step": 5, "default": 15, "unit": "s", "enable_if": {"key": "census", "equals": true}},
+    {"type": "toggle", "key": "dump_shaders", "label": "Save shaders", "help": "Saves the game's shaders in the captures folder on this PC.", "default": false, "enable_if": {"key": "census", "equals": true}},
+    {"type": "text", "key": "state", "status": true, "text": "Not started yet"}
   ]
 }

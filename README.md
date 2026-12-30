@@ -1,8 +1,10 @@
 # DiRT Rally 2.0 für Sim-QVFR
 
+**Deutsch** | [English](README.en.md)
+
 Inoffizielle Community-Mod für [Sim-QVFR](https://github.com/Williem3/Sim-QVFR): Quad-View mit Eye-Tracking und View-Crop für DiRT Rally 2.0 in VR.
 
-**Aktuelle Version: 0.9.5 (experimentell).** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
+**Experimentell.** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
 
 ## Voraussetzungen
 
@@ -21,20 +23,20 @@ Neue Versionen findet der Launcher unter **Settings › Mods** (Check for Update
 
 ## Modus
 
-In den Einstellungen der Mod, gilt ab dem nächsten Spielstart:
+In den Einstellungen der Mod (**Mode**; sie sind auf Englisch), gilt ab dem nächsten Spielstart:
 
 | Modus | Wirkung |
 | --- | --- |
-| Quad-View (Standard) | Randbild in der Randauflösung, scharfer Fokusbereich folgt dem Blick, View-Crop wirkt mit |
-| View-Crop | Ausschnitt aus der Seite „View crop“, volle Schärfe |
-| Nur Randbild | Test: Ausschnitt in der Randauflösung (`periphery_scale`), überall unscharf |
+| Quad View (Standard) | Randbild in der Randauflösung, scharfer Fokusbereich folgt dem Blick, View-Crop wirkt mit |
+| View crop | Ausschnitt aus der Seite „View crop“, volle Schärfe |
+| Periphery only | Test: Ausschnitt in der Randauflösung (`periphery_scale`), überall unscharf |
 | Original | wie ohne Mod, zum Vergleich |
 
 Crop, Randauflösung und Fokusdichte vor dem Spielstart einstellen.
 
 ### Schärfung
 
-Unter **Picture › Resolution** oder im Headset-Menü, wirkt sofort. Sie schärft nur den Fokusbereich im Modus „Quad-View“ und läuft zu dessen Rand hin aus. 0 % ist aus. Niedrig anfangen (etwa 10 %): Zu viel lässt feines Laub und Zäune flimmern. Die Farbkorrektur von Sim-QVFR ist damit ebenfalls verfügbar.
+Unter **Picture › Resolution** oder im Headset-Menü, wirkt sofort. Sie schärft nur den Fokusbereich im Modus „Quad View“ und läuft zu dessen Rand hin aus. 0 % ist aus. Niedrig anfangen (etwa 10 %): Zu viel lässt feines Laub und Zäune flimmern. Die Farbkorrektur von Sim-QVFR ist damit ebenfalls verfügbar.
 
 ### Form des Fokusbereichs
 
@@ -50,13 +52,13 @@ Unter **Picture › Foveation** oder im Headset-Menü, wirkt sofort. Mit runden 
 
 ## Performance-Overlay
 
-Ein- und ausschalten mit der Overlay-Taste aus dem Launcher (**Headset › Hotkeys**, Standard Strg+Alt+P). Die Größe des Fokusbereichs wirkt im Modus „Quad-View“ sofort, die Auflösungen ab dem nächsten Spielstart.
+Ein- und ausschalten mit der Overlay-Taste aus dem Launcher (**Headset › Hotkeys**, Standard Strg+Alt+P). Die Größe des Fokusbereichs wirkt im Modus „Quad View“ sofort, die Auflösungen ab dem nächsten Spielstart.
 
 ## Fehlersuche
 
-**Analyse:** In den Einstellungen der Mod, standardmäßig aus. Eingeschaltet protokolliert sie alle paar Sekunden, wie das Spiel ein Bild aufbaut. Am Bild ändert sie nichts.
+**Analyse:** In den Einstellungen der Mod (**Record analysis**), standardmäßig aus. Eingeschaltet protokolliert sie alle paar Sekunden, wie das Spiel ein Bild aufbaut. Am Bild ändert sie nichts.
 
-**Serienaufnahme:** Im Modus „Quad-View“ mit Strg+Alt+B: sechs Bilder des linken Auges in Folge, samt den Zwischenstufen, nach `games/dr2/logs/captures/burst-…` im Sim-QVFR-Ordner (etwa 250 MB). Ein Ton beim Start, ein zweiter, wenn alles geschrieben ist. Das Spiel steht dabei kurz.
+**Serienaufnahme:** Im Modus „Quad View“ mit Strg+Alt+B: sechs Bilder des linken Auges in Folge, samt den Zwischenstufen, nach `games/dr2/logs/captures/burst-…` im Sim-QVFR-Ordner (etwa 250 MB). Ein Ton beim Start, ein zweiter, wenn alles geschrieben ist. Das Spiel steht dabei kurz.
 
 ## Selbst bauen
 
