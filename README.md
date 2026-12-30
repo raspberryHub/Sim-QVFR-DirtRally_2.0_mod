@@ -2,11 +2,18 @@
 
 Inoffizielle Community-Mod für [Sim-QVFR](https://github.com/Williem3/Sim-QVFR): Quad-View mit Eye-Tracking und View-Crop für DiRT Rally 2.0 in VR.
 
-**Stand: 0.9.5, experimentell.** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
+**Aktuelle Version: 0.9.5 (experimentell).** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
+
+## Voraussetzungen
+
+- [Sim-QVFR](https://github.com/Williem3/Sim-QVFR) 2.0.6 oder neuer
+- OpenComposite: dessen `openvr_api.dll` ersetzt die Datei im Spielordner. Sie liegt weder Sim-QVFR noch dieser Mod bei, vorher das Original sichern. Die Startprüfung im Launcher zeigt, ob die richtige Datei da ist, und verlinkt eine Anleitung.
+- Start über den Sim-QVFR-Launcher, nicht über Steam
+- Kein bekannter Anti-Cheat-Dienst aktiv, auch nicht von anderen Spielen (z. B. PunkBuster `PnkBstrA`). Sonst lädt Sim-QVFR keine unsignierten Mods.
 
 ## Installation
 
-1. Unter [Releases](https://github.com/raspberryHub/Sim-QVFR-DirtRally_2.0_mod/releases) die Datei `sqvfr-mod-dirtrally2-<Version>.zip` herunterladen, nicht entpacken.
+1. Beim [neuesten Release](https://github.com/raspberryHub/Sim-QVFR-DirtRally_2.0_mod/releases/latest) die Datei `sqvfr-mod-dirtrally2-<Version>.zip` herunterladen und nicht entpacken. „Source code“ ist nur der Quelltext.
 2. Das Zip auf das Fenster des Sim-QVFR-Launchers ziehen und die Mod dort freigeben.
 3. Crop, Randauflösung und Fokusdichte einstellen, dann das Spiel über den Launcher starten.
 
@@ -41,13 +48,6 @@ Unter **Picture › Foveation** oder im Headset-Menü, wirkt sofort. Mit runden 
 - Einblendungen im Bild bleiben so scharf wie das Randbild.
 - Jeder Zeichenaufruf der Szene läuft doppelt. Das kostet CPU-Zeit.
 
-## Voraussetzungen
-
-- Sim-QVFR 2.0.6 oder neuer
-- OpenComposite als `openvr_api.dll` im Spielordner
-- Start über den Sim-QVFR-Launcher, nicht über Steam
-- Kein bekannter Anti-Cheat-Dienst aktiv (auch nicht von anderen Spielen, z. B. PunkBuster `PnkBstrA`). Sonst lädt Sim-QVFR keine unsignierten Mods.
-
 ## Performance-Overlay
 
 Ein- und ausschalten mit der Overlay-Taste aus dem Launcher (**Headset › Hotkeys**, Standard Strg+Alt+P). Die Größe des Fokusbereichs wirkt im Modus „Quad-View“ sofort, die Auflösungen ab dem nächsten Spielstart.
@@ -58,7 +58,9 @@ Ein- und ausschalten mit der Overlay-Taste aus dem Launcher (**Headset › Hotke
 
 **Serienaufnahme:** Im Modus „Quad-View“ mit Strg+Alt+B: sechs Bilder des linken Auges in Folge, samt den Zwischenstufen, nach `games/dr2/logs/captures/burst-…` im Sim-QVFR-Ordner (etwa 250 MB). Ein Ton beim Start, ein zweiter, wenn alles geschrieben ist. Das Spiel steht dabei kurz.
 
-## Bauen
+## Selbst bauen
+
+Nur nötig, wenn du die Mod ändern willst. Zum Spielen reicht das Zip aus dem Release.
 
 Benötigt Visual Studio 2022 (C++) und CMake. Das SDK liegt unter `sdk/`.
 
@@ -71,14 +73,10 @@ cmake --build build --config Release --target release
 
 Der letzte Befehl legt das fertige Zip in `releases/` ab. Die Tests laufen ohne das Spiel.
 
-## Entwicklermodus
-
-In `sim-qvfr.ini` stehen unter `[mods]` `developer_mode=1` und `developer_folder=<Projektordner>\build\mods\Release`. Neue Builds laden damit ohne Freigabe. Zum Abschalten `developer_mode=0` setzen. Die Datei vorher sichern.
-
 ## Hinweise
 
 - Die Mod arbeitet nur auf D3D11-Ebene und ändert weder Code noch Speicher des Spiels.
-- Online-Nutzung geschieht auf eigenes Risiko.
+- Online-Nutzung geschieht auf eigenes Risiko: Anti-Cheat-Systeme können auf jedes Werkzeug im Spielprozess reagieren.
 - Aufgezeichnete Shader und Bilder stammen aus dem Spiel und gehören nicht in dieses Repository oder in Fehlermeldungen.
 - Kein Produkt von Codemasters oder EA und nicht mit ihnen verbunden.
 
