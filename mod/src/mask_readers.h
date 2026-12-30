@@ -1,6 +1,6 @@
 // Made by tools/find_mask_readers.py: the game's pixel shaders (by checksum) that use the screen position for nothing
 // but loading the shadow mask, the ambient occlusion mask and the three pictures of the track surface's
-// details, with their slots (-1: not read).
+// details, with their slots (-1: not read); all -1: for the pattern things fade with.
 #pragma once
 #include <cstdint>
 
@@ -83,6 +83,7 @@ inline constexpr MaskReader kMaskReaders[] = {
     {{0x38958953, 0x3df88ce4, 0x8a898227, 0xd98072da}, 0, 1, {3, 4, 5}},
     {{0x397e40a2, 0x3fd65a88, 0x6d1f1ca4, 0x0c71a3e1}, 0, 1, {3, 4, -1}},
     {{0x3bb0d992, 0xc85ea853, 0xbc5ea6ff, 0xf0f46ac5}, 0, -1, {-1, -1, -1}},
+    {{0x3cd826e6, 0xeb572e37, 0x4f97a588, 0x8a2fd2a0}, -1, -1, {-1, -1, -1}},
     {{0x3e1d98f8, 0xaef5352b, 0x352ed259, 0x55d92359}, 0, 1, {4, 5, 6}},
     {{0x3e426df0, 0x594bc6b7, 0x11da8a9b, 0xa3c2c4e8}, 0, 1, {-1, -1, -1}},
     {{0x3ef12232, 0xd3e69704, 0x5a960eb7, 0xa5286eb4}, 0, 1, {3, 4, -1}},
@@ -105,6 +106,7 @@ inline constexpr MaskReader kMaskReaders[] = {
     {{0x4dbc6d32, 0x7642303a, 0xe992620c, 0xd4646f35}, 0, 1, {3, 4, 5}},
     {{0x5021d96a, 0x5027a98c, 0xaf7b6cb0, 0x5a02c14b}, 0, -1, {-1, -1, -1}},
     {{0x51dc8b46, 0x4af0868c, 0xaf35f77f, 0x1fdc5ad1}, 0, -1, {-1, -1, -1}},
+    {{0x521f6e89, 0xf5b9a67a, 0x33e8fc34, 0x91b5f3c1}, -1, -1, {-1, -1, -1}},
     {{0x521fc2b2, 0xe5b34a6d, 0xb4ebe3a2, 0x95615d5d}, 0, 1, {-1, -1, -1}},
     {{0x52a76445, 0xc319640f, 0x3ce1405f, 0x22a7fa74}, 0, 1, {3, 4, 5}},
     {{0x567df0bc, 0x9731416e, 0x6c250547, 0xc1345553}, 0, 1, {-1, -1, -1}},
@@ -130,6 +132,7 @@ inline constexpr MaskReader kMaskReaders[] = {
     {{0x696e395e, 0xb1ab025e, 0x6bef2f7c, 0x30e232c8}, 0, 1, {-1, -1, -1}},
     {{0x6a9d1d4f, 0x5a411e51, 0x1d24d8ef, 0xee852360}, 0, 1, {-1, -1, -1}},
     {{0x6e7c5f63, 0x0c2fda52, 0x72764c8d, 0x2a5cc2fe}, 0, -1, {-1, -1, -1}},
+    {{0x6e90de27, 0xfab3e550, 0xef4ee1a8, 0xcd910d1f}, -1, -1, {-1, -1, -1}},
     {{0x72d19705, 0xcdb20e05, 0xbe23940c, 0x3615cb8d}, 0, 1, {-1, -1, -1}},
     {{0x7368f036, 0x94f4f128, 0x3087fc8c, 0xac294552}, 0, -1, {-1, -1, -1}},
     {{0x7371d35f, 0x9cef476f, 0xfd55b819, 0x08ec32be}, -1, 0, {-1, -1, -1}},
@@ -148,15 +151,18 @@ inline constexpr MaskReader kMaskReaders[] = {
     {{0x7c4890d8, 0xe9c4bee2, 0xc00a6c0f, 0xaabccc69}, -1, 0, {-1, -1, -1}},
     {{0x7d6ad20d, 0xb147a89b, 0x9a2348c9, 0xc85f00b6}, 0, 1, {-1, -1, -1}},
     {{0x7f474b23, 0x6fa50440, 0x70904040, 0x6fcad5d6}, 0, 1, {4, 5, 6}},
+    {{0x809f3f6f, 0xcc2b7c84, 0xae57b5b3, 0x2a903083}, -1, -1, {-1, -1, -1}},
     {{0x8120b610, 0x695b901e, 0x7e1de917, 0x5e3c882f}, 0, 1, {-1, -1, -1}},
     {{0x819425c8, 0xc7959272, 0xc9434dfc, 0x8f827a15}, 0, 1, {3, 4, 5}},
     {{0x81cb94bd, 0x96d3c338, 0xf6c06977, 0xc7f12dba}, -1, 0, {-1, -1, -1}},
     {{0x84b96410, 0xe42f038f, 0xace0d018, 0xf1014273}, 0, 1, {-1, -1, -1}},
     {{0x854c55ea, 0xe0a26c58, 0xbd683562, 0x145dbd94}, 0, 1, {3, 4, 5}},
     {{0x8595dc69, 0xd1f0885c, 0x89f8fb10, 0x7af84904}, -1, 0, {-1, -1, -1}},
+    {{0x88347533, 0x23822cdf, 0x1a7a9eb1, 0xdf86fec9}, -1, -1, {-1, -1, -1}},
     {{0x88ec4e43, 0x1b8235dd, 0x15cb9bcf, 0x85143a6a}, 0, -1, {-1, -1, -1}},
     {{0x8a9c36a4, 0x532bcedd, 0xf3d6d521, 0x4e9b474a}, 0, 1, {-1, -1, -1}},
     {{0x8b2e3b27, 0x611212fd, 0x0023f4c2, 0x1c78ea1c}, 0, 1, {4, 5, 6}},
+    {{0x8c668013, 0x2365479f, 0xce62077f, 0xe41cb1eb}, -1, -1, {-1, -1, -1}},
     {{0x8e4eec68, 0xd6fa5f70, 0x5b59169e, 0xf143d527}, 0, 1, {3, 4, 5}},
     {{0x8f19933d, 0x456e7e96, 0x4cc90000, 0xff62b47c}, 0, 1, {-1, -1, -1}},
     {{0x8f1ef360, 0xea2b2329, 0x5fed1770, 0xa3ed3771}, 0, 1, {-1, -1, -1}},
@@ -171,6 +177,7 @@ inline constexpr MaskReader kMaskReaders[] = {
     {{0x991c2155, 0x0bacc739, 0x9e6e2ba6, 0x74e64d49}, 0, 1, {-1, -1, -1}},
     {{0x9babf6d4, 0xe0897f8b, 0x03261e40, 0xaea4a60e}, 0, 1, {-1, -1, -1}},
     {{0x9c3a7c73, 0xbdb41e33, 0xd7b52332, 0xff58661c}, 0, 1, {3, 4, 5}},
+    {{0x9c6c5019, 0x939340c8, 0xd951f108, 0x1cd836ee}, -1, -1, {-1, -1, -1}},
     {{0x9dc037e0, 0x09a6a347, 0xb09f5afe, 0x4bd2be14}, 0, 1, {-1, -1, -1}},
     {{0x9ea88da3, 0xeb37b2c9, 0xd317b87a, 0xf3a8bf6c}, 0, 1, {-1, -1, -1}},
     {{0x9f4e0a2a, 0x6b64417e, 0x70812128, 0x77f35fae}, 0, 1, {-1, -1, -1}},
@@ -270,6 +277,7 @@ inline constexpr MaskReader kMaskReaders[] = {
     {{0xf7af3087, 0x8ea788c1, 0xa80932bd, 0xdf6857c2}, 0, -1, {-1, -1, -1}},
     {{0xf7afb3f3, 0xd54142b9, 0x547039de, 0x8df7a179}, 0, 1, {-1, -1, -1}},
     {{0xf7f55105, 0xe338b020, 0x31ea493a, 0x23a9e5fd}, 0, 1, {-1, -1, -1}},
+    {{0xf8bdd924, 0x9c714287, 0x41efb16c, 0xfb79c825}, -1, -1, {-1, -1, -1}},
     {{0xfd154fdb, 0x07fdc392, 0xdf9511a5, 0x6092cb97}, -1, 0, {-1, -1, -1}},
 };
 

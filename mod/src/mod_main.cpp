@@ -93,7 +93,7 @@ public:
 
     void instance_created(const wchar_t* ini, const wchar_t*) override {
         const std::string sha = exe_sha256();
-        log("dr2: 0.9.1, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
+        log("dr2: 0.9.2, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
             sha == kKnownExe ? "known build" : "unknown build");
         status.set("state", "Gestartet, wartet auf das Spielbild");
         if (!hooks())

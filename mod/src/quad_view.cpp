@@ -360,6 +360,7 @@ const QuadView::PixelShader& QuadView::pixel_shader(ID3D11PixelShader* shader) {
     });
     if (at != end && std::equal(sum, sum + 4, at->checksum)) {
         ++shadersListed;
+        p.listed = true;
         p.slot[0] = at->shadow;
         p.slot[1] = at->occlusion;
         for (int i = 0; i < 3; ++i)
@@ -608,9 +609,11 @@ void QuadView::redraw(ID3D11DeviceContext* c, const SqvfrDrawCall& d) {
     c->PSGetShader(&ps, nullptr, nullptr);
     const PixelShader* const shader = ps ? &pixel_shader(ps.Get()) : nullptr;
     // With all its masks at the focus view's own pixels the game's shader is right as it is; else its position twin reads
-    // the eye's.
+    // the eye's. One that only fades things in and out by a pattern of pixels is right as it is, too: its twin would make
+    // the pattern of the eye's pixels, large squares here.
     Ptr<ID3D11ShaderResourceView> was[kMasks];
-    bool fine = fineMasks && shader && std::any_of(shader->slot, shader->slot + kMasks, [](int s) { return s >= 0; });
+    const bool reads = shader && std::any_of(shader->slot, shader->slot + kMasks, [](int s) { return s >= 0; });
+    bool fine = shader && shader->listed && (fineMasks || !reads);
     for (int k = 0; k < kMasks && fine; ++k)
         if (shader->slot[k] >= 0) {
             c->PSGetShaderResources(shader->slot[k], 1, &was[k]);
@@ -618,7 +621,7 @@ void QuadView::redraw(ID3D11DeviceContext* c, const SqvfrDrawCall& d) {
         }
     ID3D11PixelShader* const twin = !fine && shader ? shader->moved.Get() : nullptr;
     if (fine) {
-        ++stats_.masked;
+        stats_.masked += reads;
         for (int k = 0; k < kMasks; ++k)
             if (shader->slot[k] >= 0)
                 c->PSSetShaderResources(shader->slot[k], 1, masks_[k].wide.view.GetAddressOf());

@@ -230,7 +230,7 @@ struct Game {
         const CD3D11_BUFFER_DESC b(16, D3D11_BIND_CONSTANT_BUFFER);
         widened[0] = scene.Get();
         widened[1] = depth.Get();
-        return SUCCEEDED(d->CreateRenderTargetView(scene.Get(), nullptr, &sceneV)) &&
+        const bool made = SUCCEEDED(d->CreateRenderTargetView(scene.Get(), nullptr, &sceneV)) &&
                SUCCEEDED(d->CreateRenderTargetView(hdr.Get(), nullptr, &hdrV)) &&
                SUCCEEDED(d->CreateDepthStencilView(depth.Get(), &dv, &depthV)) &&
                SUCCEEDED(d->CreateShaderResourceView(scene.Get(), nullptr, &sceneS)) &&
@@ -240,6 +240,16 @@ struct Game {
                SUCCEEDED(d->CreatePixelShader(r->GetBufferPointer(), r->GetBufferSize(), nullptr, &resolvePs)) &&
                SUCCEEDED(d->CreatePixelShader(f->GetBufferPointer(), f->GetBufferSize(), nullptr, &finalPs)) &&
                SUCCEEDED(d->CreateBuffer(&b, nullptr, &cb));
+        // Named as one of the game's that fades by a pattern: to be drawn as it is, not as its twin, which here is black.
+        bool named = false;
+        for (const dr2::MaskReader& m : dr2::kMaskReaders)
+            if (m.shadow < 0 && m.occlusion < 0 && m.detail[0] < 0 && m.detail[1] < 0 && m.detail[2] < 0 && made) {
+                scenePs->SetPrivateData(sqvfr::kShaderChecksum, sizeof m.checksum, m.checksum);
+                scenePs->SetPrivateDataInterface(sqvfr::kMultiViewPixelPositionTwin, glassPs.Get());
+                named = true;
+                break;
+            }
+        return made && named;
     }
     void pass(ID3D11RenderTargetView* r, ID3D11DepthStencilView* z, ID3D11ShaderResourceView* in, ID3D11PixelShader* ps) {
         ID3D11ShaderResourceView* none = nullptr;

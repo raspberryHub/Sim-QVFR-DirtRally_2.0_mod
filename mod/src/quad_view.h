@@ -94,8 +94,9 @@ private:
     static constexpr int kMasks = 5;  // the shadow mask, the occlusion mask, the track surface's details
     struct PixelShader {
         Ptr<ID3D11PixelShader> game, moved;  // the game's, held so its address stays its own; its position twin
-        int slot[kMasks] = {-1, -1, -1, -1, -1};  // where it loads each, if that is all it does with the screen position
-    };                                            // (mask_readers.h)
+        bool listed = false;  // right as it is in the focus view, given the masks it loads (mask_readers.h)
+        int slot[kMasks] = {-1, -1, -1, -1, -1};  // where it loads each
+    };
     struct Mask {
         Target wide;  // laid out as the scene target: the focus view's mask in the room
         Ptr<ID3D11UnorderedAccessView> store;

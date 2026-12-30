@@ -1,5 +1,6 @@
 """Finds the pixel shaders that use the screen position for nothing but loading the eye-sized
-pictures the game makes before the scene: the shadow and ambient occlusion masks and the track surface's details.
+pictures the game makes before the scene: the shadow and ambient occlusion masks and the track surface's details. Also those that
+use it for the pattern things fade in and out with (and for the motion they write, which nobody reads of the focus view).
 
     python tools/find_mask_readers.py <folder with ps-*.dxbc> <folder with their disassembly, ps-*.txt> <output header>
 
@@ -95,16 +96,59 @@ def masks(text):
     return {t: slot[t] for t in used} or None
 
 
+def fades(text):
+    """Whether the screen position goes into the 8x8 fading pattern and the motion vector, and nowhere else."""
+    lines = [l.strip() for l in text.replace("\0", "").split("\n")]
+    pos = [re.search(r"dcl_input_ps_siv.*\b(v\d+)\.\w+, position", l) for l in lines]
+    pos = [m[1] for m in pos if m]
+    body = [l for l in lines if l and not re.match(r"//|dcl_|ps_", l)]
+    if len(pos) != 1:
+        return False
+    at = [i for i, l in enumerate(body) if re.search(r"\b" + pos[0] + r"\b", l)]
+    if not at or len(at) > 2:
+        return False
+    # The pattern: both places' lowest three bits make the index, which goes into the table and nothing else.
+    i = at[0]
+    m = re.match(r"ftoi (r\d+)\.xy, " + pos[0] + r"\.xyxx$", body[i])
+    if not m or body[i + 1:i + 3] != ["bfi {0}.x, l(3), l(3), {0}.x, l(0)".format(m[1]), "bfi {0}.x, l(3), l(0), {0}.y, {0}.x".format(m[1])]:
+        return False
+    live, table = {"x", "y"}, 0
+    for n in body[i + 3:]:
+        args = n[len(n.split()[0]):].split(", ")
+        if "icb[" + m[1] + ".x + 0].x" in n:
+            table += 1
+            n = n.replace("icb[" + m[1] + ".x + 0].x", "")
+            args = n[len(n.split()[0]):].split(", ")
+        reads = args[1:] if len(args) > 1 else args
+        for a in reads:
+            r = re.search(r"\b" + m[1] + r"\.(\w+)", a)
+            if r and live & set(r[1]):
+                return False
+        w = re.match(r"\s*" + m[1] + r"\.(\w+)$", args[0]) if len(args) > 1 else None
+        if w:
+            live -= set(w[1])
+        if not live:
+            break
+        if re.match(r"if|loop|switch", n):
+            return False
+    if not table or live:
+        return False
+    return len(at) == 1 or bool(re.match(r"mad (r\d+)\.xy, -" + pos[0] + r"\.xyxx, cb2\[0\]\.zwzz, \1\.xyxx$", body[at[1]]))
+
+
 def main():
     dxbc, text, out = sys.argv[1:4]
-    rows, seen, named = [], 0, 0
+    rows, seen, named, fading = [], 0, 0, 0
     for f in sorted(glob.glob(os.path.join(text, "ps-*.txt"))):
         s = open(f, encoding="latin-1").read()
         seen += 1
         named += any(n + " " in s for n in NAMES)
         m = masks(s)
         if not m:
-            continue
+            if not fades(s):
+                continue
+            m = {}
+            fading += 1
         b = open(os.path.join(dxbc, os.path.basename(f)[:-4] + ".dxbc"), "rb").read()
         at = {v: k for k, v in m.items()}
         rows.append((*struct.unpack_from("<4I", b, 4), *(at.get(k, -1) for k in range(5))))
@@ -112,13 +156,13 @@ def main():
     with open(out, "w", encoding="utf-8", newline="\n") as h:
         h.write("// Made by tools/find_mask_readers.py: the game's pixel shaders (by checksum) that use the screen position for nothing\n"
                 "// but loading the shadow mask, the ambient occlusion mask and the three pictures of the track surface's\n"
-                "// details, with their slots (-1: not read).\n"
+                "// details, with their slots (-1: not read); all -1: for the pattern things fade with.\n"
                 "#pragma once\n#include <cstdint>\n\nnamespace dr2 {\n\nstruct MaskReader {\n    std::uint32_t checksum[4];\n"
                 "    signed char shadow, occlusion, detail[3];\n};\n\ninline constexpr MaskReader kMaskReaders[] = {\n")
         for r in rows:
             h.write("    {{0x%08x, 0x%08x, 0x%08x, 0x%08x}, %d, %d, {%d, %d, %d}},\n" % r)
         h.write("};\n\n}  // namespace dr2\n")
-    print(seen, "pixel shaders,", named, "read a mask,", len(rows), "for nothing else")
+    print(seen, "pixel shaders,", named, "read a mask,", len(rows) - fading, "for nothing else;", fading, "use the fading pattern")
 
 
 main()
