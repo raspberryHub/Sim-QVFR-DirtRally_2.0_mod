@@ -1,70 +1,70 @@
-# DiRT Rally 2.0 für Sim-QVFR
+# DiRT Rally 2.0 for Sim-QVFR
 
-**Deutsch** | [English](README.en.md)
+**English** | [Deutsch](README.de.md)
 
-Inoffizielle Community-Mod für [Sim-QVFR](https://github.com/Williem3/Sim-QVFR): Quad-View mit Eye-Tracking und View-Crop für DiRT Rally 2.0 in VR.
+Unofficial community mod for [Sim-QVFR](https://github.com/Williem3/Sim-QVFR): Quad View with eye tracking and a view crop for DiRT Rally 2.0 in VR.
 
-**Experimentell.** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
+**Experimental.** The periphery is drawn at a reduced resolution, with a sharp focus area that follows your eyes, plus the view crop. Known limits are listed below.
 
-## Voraussetzungen
+## Requirements
 
-- [Sim-QVFR](https://github.com/Williem3/Sim-QVFR) 2.0.6 oder neuer
-- OpenComposite: dessen `openvr_api.dll` ersetzt die Datei im Spielordner. Sie liegt weder Sim-QVFR noch dieser Mod bei, vorher das Original sichern. Die Startprüfung im Launcher zeigt, ob die richtige Datei da ist, und verlinkt eine Anleitung.
-- Start über den Sim-QVFR-Launcher, nicht über Steam
-- Kein bekannter Anti-Cheat-Dienst aktiv, auch nicht von anderen Spielen (z. B. PunkBuster `PnkBstrA`). Sonst lädt Sim-QVFR keine unsignierten Mods.
+- [Sim-QVFR](https://github.com/Williem3/Sim-QVFR) 2.0.6 or newer
+- OpenComposite: its `openvr_api.dll` replaces the one in the game's folder. Neither Sim-QVFR nor this mod includes it. Back up the original first. The launcher's launch checks show whether the right file is in place and link to a guide.
+- Start the game from the Sim-QVFR launcher, not from Steam
+- No known anti-cheat service running, including those of other games (PunkBuster's `PnkBstrA`, for example). Otherwise Sim-QVFR won't load unsigned mods.
 
 ## Installation
 
-1. Beim [neuesten Release](https://github.com/raspberryHub/Sim-QVFR-DirtRally_2.0_mod/releases/latest) die Datei `sqvfr-mod-dirtrally2-<Version>.zip` herunterladen und nicht entpacken. „Source code“ ist nur der Quelltext.
-2. Das Zip auf das Fenster des Sim-QVFR-Launchers ziehen und die Mod dort freigeben.
-3. Crop, Randauflösung und Fokusdichte einstellen, dann das Spiel über den Launcher starten.
+1. Download `sqvfr-mod-dirtrally2-<version>.zip` from the [latest release](https://github.com/raspberryHub/Sim-QVFR-DirtRally_2.0_mod/releases/latest) and don't unpack it. "Source code" is only the source.
+2. Drop the zip on the Sim-QVFR launcher's window and approve the mod there.
+3. Set the crop, periphery resolution and focus density, then start the game from the launcher.
 
-Neue Versionen findet der Launcher unter **Settings › Mods** (Check for Updates). Die Mod ist nicht signiert, deshalb braucht jede neue Version eine neue Freigabe. Fehler lassen sich im Launcher über **Get help › Report an issue…** melden.
+The launcher finds new versions under **Settings › Mods** (Check for Updates). The mod isn't signed, so you approve each new version again. To report a problem, use **Get help › Report an issue…** in the launcher.
 
-## Modus
+## Mode
 
-In den Einstellungen der Mod (**Mode**; sie sind auf Englisch), gilt ab dem nächsten Spielstart:
+In the mod's settings, applies from the next game start:
 
-| Modus | Wirkung |
+| Mode | What it does |
 | --- | --- |
-| Quad View (Standard) | Randbild in der Randauflösung, scharfer Fokusbereich folgt dem Blick, View-Crop wirkt mit |
-| View crop | Ausschnitt aus der Seite „View crop“, volle Schärfe |
-| Periphery only | Test: Ausschnitt in der Randauflösung (`periphery_scale`), überall unscharf |
-| Original | wie ohne Mod, zum Vergleich |
+| Quad View (default) | Periphery at the periphery resolution, a sharp focus area follows your gaze, the view crop applies too |
+| View crop | The crop from the "View crop" page, fully sharp |
+| Periphery only | Test: the crop at the periphery resolution (`periphery_scale`), blurred everywhere |
+| Original | As without the mod, for comparison |
 
-Crop, Randauflösung und Fokusdichte vor dem Spielstart einstellen.
+Set the crop, periphery resolution and focus density before starting the game.
 
-### Schärfung
+### Sharpening
 
-Unter **Picture › Resolution** oder im Headset-Menü, wirkt sofort. Sie schärft nur den Fokusbereich im Modus „Quad View“ und läuft zu dessen Rand hin aus. 0 % ist aus. Niedrig anfangen (etwa 10 %): Zu viel lässt feines Laub und Zäune flimmern. Die Farbkorrektur von Sim-QVFR ist damit ebenfalls verfügbar.
+Under **Picture › Resolution** or in the headset menu, applies at once. It sharpens only the focus area in Quad View mode and fades out towards its edge. 0% is off. Start low (around 10%): too much makes fine foliage and fences shimmer. Sim-QVFR's colour correction is available as well.
 
-### Form des Fokusbereichs
+### Shape of the focus area
 
-Unter **Picture › Foveation** oder im Headset-Menü, wirkt sofort. Mit runden Ecken oder einer eigenen Form zeichnet das Spiel die Pixel außerhalb der Form nicht mit. Das spart GPU-Zeit, je nach Szene unterschiedlich viel. Beim einfachen Rechteck gibt es nichts zu sparen.
+Under **Picture › Foveation** or in the headset menu, applies at once. With rounded corners or a custom shape, the game skips the pixels outside the shape. That saves GPU time, how much depends on the scene. A plain rectangle has nothing to save.
 
-### Grenzen des Fokusbereichs
+### Limits of the focus area
 
-- Sonnenschatten berechnet das Spiel dort in der Auflösung des Fokusbereichs. Umgebungsschatten und Belagsdetails der Strecke (z. B. Reifenspuren) werden aus dem Randbild hochgerechnet: saubere Kanten an Gegenständen, aber nicht mehr Details im Schatten selbst. Spiegelungen haben die Auflösung des Randbilds.
-- Beide Fokusbereiche treffen sich dort, wo du hinschaust, auch im nahen Cockpit. Die Entfernung kommt aus der Tiefe des Spiels (Außenwelt und Cockpit).
-- Belichtung und Farben leitet die Mod aus dem fertigen Augenbild ab, Dunst und Leuchten übernimmt sie nur großflächig.
-- Einblendungen im Bild bleiben so scharf wie das Randbild.
-- Jeder Zeichenaufruf der Szene läuft doppelt. Das kostet CPU-Zeit.
+- The game computes sun shadows there at the focus area's resolution. Ambient shadows and track surface details (tyre marks, for example) are upscaled from the periphery: clean edges on objects, but no extra detail in the shadow itself. Reflections have the periphery's resolution.
+- The two eyes' focus areas meet at the point you look at, in the nearby cockpit too. The distance comes from the game's depth (outside world and cockpit).
+- The mod derives exposure and colours from the finished eye image. It carries over haze and glow only broadly, without fine detail.
+- On-screen displays stay as sharp as the periphery.
+- Every draw call of the scene runs twice, which costs CPU time.
 
-## Performance-Overlay
+## Performance overlay
 
-Ein- und ausschalten mit der Overlay-Taste aus dem Launcher (**Headset › Hotkeys**, Standard Strg+Alt+P). Die Größe des Fokusbereichs wirkt im Modus „Quad View“ sofort, die Auflösungen ab dem nächsten Spielstart.
+Turn it on or off with the overlay key set in the launcher (**Headset › Hotkeys**, Ctrl+Alt+P by default). In Quad View mode the focus area's size applies at once, the resolutions from the next game start.
 
-## Fehlersuche
+## Troubleshooting
 
-**Analyse:** In den Einstellungen der Mod (**Record analysis**), standardmäßig aus. Eingeschaltet protokolliert sie alle paar Sekunden, wie das Spiel ein Bild aufbaut. Am Bild ändert sie nichts.
+**Analysis:** In the mod's settings (**Record analysis**), off by default. When on, it logs every few seconds how the game builds a frame. It changes nothing in the picture.
 
-**Serienaufnahme:** Im Modus „Quad View“ mit Strg+Alt+B: sechs Bilder des linken Auges in Folge, samt den Zwischenstufen, nach `games/dr2/logs/captures/burst-…` im Sim-QVFR-Ordner (etwa 250 MB). Ein Ton beim Start, ein zweiter, wenn alles geschrieben ist. Das Spiel steht dabei kurz.
+**Burst capture:** In Quad View mode, press Ctrl+Alt+B: six consecutive frames of the left eye, with the steps in between, go to `games/dr2/logs/captures/burst-…` in the Sim-QVFR folder (about 250 MB). One sound at the start, another when everything is written. The game pauses briefly.
 
-## Selbst bauen
+## Building it yourself
 
-Nur nötig, wenn du die Mod ändern willst. Zum Spielen reicht das Zip aus dem Release.
+Only needed if you want to change the mod. To play, the zip from the release is all you need.
 
-Benötigt Visual Studio 2022 (C++) und CMake. Das SDK liegt unter `sdk/`.
+Requires Visual Studio 2022 (C++) and CMake. The SDK is in `sdk/`.
 
 ```
 cmake -S mod -B build -A x64
@@ -73,15 +73,15 @@ ctest --test-dir build -C Release
 cmake --build build --config Release --target release
 ```
 
-Der letzte Befehl legt das fertige Zip in `releases/` ab. Die Tests laufen ohne das Spiel.
+The last command puts the finished zip in `releases/`. The tests run without the game.
 
-## Hinweise
+## Notes
 
-- Die Mod arbeitet nur auf D3D11-Ebene und ändert weder Code noch Speicher des Spiels.
-- Online-Nutzung geschieht auf eigenes Risiko: Anti-Cheat-Systeme können auf jedes Werkzeug im Spielprozess reagieren.
-- Aufgezeichnete Shader und Bilder stammen aus dem Spiel und gehören nicht in dieses Repository oder in Fehlermeldungen.
-- Kein Produkt von Codemasters oder EA und nicht mit ihnen verbunden.
+- The mod works at the D3D11 level only and changes neither the game's code nor its memory.
+- Online play is at your own risk: anti-cheat systems may react to any tool in the game's process.
+- Recorded shaders and images come from the game. They don't belong in this repository or in problem reports.
+- Not a product of Codemasters or EA, and not affiliated with them.
 
-## Lizenz
+## Licence
 
-[MIT](LICENSE). Das SDK unter `sdk/` steht unter seiner [eigenen MIT-Lizenz](sdk/sqvfr-sdk-2.0.6/LICENSE), die OpenXR-Header darin unter den [Lizenzen von Khronos](sdk/sqvfr-sdk-2.0.6/licenses/).
+[MIT](LICENSE). The SDK in `sdk/` has its [own MIT licence](sdk/sqvfr-sdk-2.0.6/LICENSE), and the OpenXR headers in it are under [Khronos' licences](sdk/sqvfr-sdk-2.0.6/licenses/).
