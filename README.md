@@ -2,7 +2,7 @@
 
 Community-Mod für [Sim-QVFR](https://github.com/Williem3/Sim-QVFR). Ziel: Quad-View mit Eye-Tracking und View-Crop.
 
-**Stand: 0.9.2, erster Quad-View (experimentell).** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
+**Stand: 0.9.3, erster Quad-View (experimentell).** Randbild in reduzierter Auflösung, scharfer Fokusbereich mit Eye-Tracking, dazu der View-Crop. Bekannte Grenzen stehen unten.
 
 ## Modus
 
@@ -10,12 +10,16 @@ In den Einstellungen der Mod, gilt ab dem nächsten Spielstart:
 
 | Modus | Wirkung |
 | --- | --- |
-| Quad-View | Randbild in der Randauflösung, scharfer Fokusbereich folgt dem Blick, View-Crop wirkt mit |
-| View-Crop (Standard) | Ausschnitt aus der Seite „View crop“, volle Schärfe |
+| Quad-View (Standard) | Randbild in der Randauflösung, scharfer Fokusbereich folgt dem Blick, View-Crop wirkt mit |
+| View-Crop | Ausschnitt aus der Seite „View crop“, volle Schärfe |
 | Nur Randbild | Test: Ausschnitt in der Randauflösung (`periphery_scale`), überall unscharf |
 | Original | wie ohne Mod, zum Vergleich |
 
 Crop, Randauflösung und Fokusdichte vor dem Spielstart einstellen.
+
+### Schärfung
+
+Unter **Picture › Resolution** oder im Headset-Menü, wirkt sofort. Sie schärft nur den Fokusbereich im Modus „Quad-View“ und läuft zu dessen Rand hin aus. 0 % ist aus. Niedrig anfangen (etwa 10 %): Zu viel lässt feines Laub und Zäune flimmern. Die Farbkorrektur von Sim-QVFR ist damit ebenfalls verfügbar.
 
 ### Grenzen des Fokusbereichs
 

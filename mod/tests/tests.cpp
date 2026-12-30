@@ -47,7 +47,7 @@ static void test_schedule() {
 
 static void test_eye_size() {
     using dr2::Mode;
-    CHECK(dr2::parse_mode("crop") == Mode::crop && dr2::parse_mode("") == Mode::crop);
+    CHECK(dr2::parse_mode("crop") == Mode::crop && dr2::parse_mode("") == Mode::quad);
     CHECK(dr2::parse_mode("quad") == Mode::quad && dr2::offer_scale(Mode::quad, 0.6) == 1.0);
     CHECK(dr2::parse_mode("periphery") == Mode::periphery && dr2::parse_mode("analysis") == Mode::analysis);
     const double s = dr2::offer_scale(Mode::crop, 0.23) * 0.23;
@@ -132,8 +132,8 @@ static SqvfrHost make_host() {
     h.log = [](int32_t, const char* m) { logText += m; logText += '\n'; };
     h.log_dir = []() -> const wchar_t* { return dir; };
     h.mod_setting = [](const SqvfrHost*, const char* key, char* out, uint32_t size) -> int32_t {
-        if (quadMode && std::strcmp(key, "mode") == 0) {
-            strcpy_s(out, size, "quad");
+        if (!quadMode && std::strcmp(key, "mode") == 0) {  // unset: Quad-View, the default
+            strcpy_s(out, size, "crop");
             return 4;
         }
         if (std::strcmp(key, "census_every") != 0)

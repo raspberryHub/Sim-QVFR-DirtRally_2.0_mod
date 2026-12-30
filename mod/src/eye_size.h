@@ -12,7 +12,7 @@ enum class Mode {
 };
 
 inline Mode parse_mode(const std::string& s) {
-    return s == "quad" ? Mode::quad : s == "analysis" ? Mode::analysis : s == "periphery" ? Mode::periphery : Mode::crop;
+    return s == "crop" ? Mode::crop : s == "analysis" ? Mode::analysis : s == "periphery" ? Mode::periphery : Mode::quad;
 }
 
 // SqvfrMod::qvfr_offer_scale: the core offers outer x crop x this of the native eye, so 1 / outer leaves the crop alone.

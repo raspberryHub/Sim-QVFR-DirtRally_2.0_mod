@@ -72,7 +72,7 @@ public:
         on_ = sqvfr::setting_on(host, "census", true);
         quad_.fineMasks = sqvfr::setting_on(host, "fine_shadows", true);
         dump_ = sqvfr::setting_on(host, "dump_shaders", false);
-        mode_ = dr2::parse_mode(sqvfr::setting_choice(host, "mode", "crop"));
+        mode_ = dr2::parse_mode(sqvfr::setting_choice(host, "mode", "quad"));
         schedule_.everyMs = static_cast<std::uint64_t>(sqvfr::setting_int(host, "census_every", 15)) * 1000;
     }
 
@@ -93,7 +93,7 @@ public:
 
     void instance_created(const wchar_t* ini, const wchar_t*) override {
         const std::string sha = exe_sha256();
-        log("dr2: 0.9.2, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
+        log("dr2: 0.9.3, mode %s; game exe %s (%s)", mode_name(), sha.c_str(),
             sha == kKnownExe ? "known build" : "unknown build");
         status.set("state", "Gestartet, wartet auf das Spielbild");
         if (!hooks())
@@ -502,7 +502,7 @@ private:
     }
 
     const SqvfrHost* host_;
-    dr2::Mode mode_ = dr2::Mode::crop;
+    dr2::Mode mode_ = dr2::Mode::quad;
     dr2::Room room_;
     dr2::QuadView quad_;
     SqvfrLayout layout_ = {};
